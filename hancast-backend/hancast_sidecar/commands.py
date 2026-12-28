@@ -309,6 +309,7 @@ class CommandHandler:
 
             # 推送事件到前端
             event_data = {
+                "source": "receiver",
                 "status": status,
                 "device_id": self.cast_state.device_id,
                 "position": self.cast_state.position,
@@ -391,6 +392,7 @@ class CommandHandler:
 
         state = session.cast_state
         event_data = {
+            "source": "sender",
             "status": state.status,
             "device_id": device_id,
             "position": state.position,
@@ -424,6 +426,7 @@ class CommandHandler:
         # 首次 poll 可能返回 00:00:00（设备未就绪），前端无法识别会话
         state = session.cast_state
         event_data = {
+            "source": "sender",
             "status": state.status,
             "device_id": device_id,
             "position": state.position,
@@ -572,6 +575,7 @@ class CommandHandler:
             mime_type="video/mp4",
             file_size=None,
             thumbnail=cover_proxy or cover_url,
+            duration=result.get("duration"),
         )
 
         return {
@@ -579,6 +583,8 @@ class CommandHandler:
             "author": result.get("author", ""),
             "bvid": result.get("bvid", ""),
             "cover_url": result.get("cover_url", ""),
+            "episodes": result.get("pages", []),
+            "episode_index": result.get("episode_index", 0),
         }
 
     # ── 设置 ──

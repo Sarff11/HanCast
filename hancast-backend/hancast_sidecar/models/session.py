@@ -58,12 +58,16 @@ class DeviceCastSession:
 
         with self._media_lock:
             self._media_generation += 1
+            generation = self._media_generation
             self._media_uri = None
+            self.stop_poll()
         self.protocol.play(media_uri)
         with self._media_lock:
+            if generation != self._media_generation:
+                return
             self._media_uri = media_uri
             self.cast_state.status = "playing"
-            self.cast_state.position = self.protocol.get_state_position() or "00:00:00"
+            self.cast_state.position = "00:00:00"
             self._using_duration_hint = _has_duration(duration_hint)
             self.cast_state.duration = duration_hint if self._using_duration_hint else "00:00:00"
 
@@ -145,7 +149,7 @@ class DeviceCastSession:
         if self._poll_running:
             return
         self._poll_running = True
-        self._poll_thread = threading.Thread(target=self._poll_loop, daemon=True)
+        self._poll_thread = threading.Thread(target=self._poll_loop, args=(self._media_generation,), daemon=True)
         self._poll_thread.start()
         logger.debug(f"Progress polling started for device: {self.device.display_name}")
 
@@ -168,58 +172,61 @@ class DeviceCastSession:
                   and remote_uri != "NOT_IMPLEMENTED" and remote_uri != self._media_uri):
                 self.cast_state.duration = "00:00:00"
                 self._using_duration_hint = False
-            if position and position != '00:00:00':
-                self.cast_state.position = position
+            if remote_uri and remote_uri not in ('NOT_IMPLEMENTED', self._media_uri):
+                return False
+            if not isinstance(position, str) or not _DURATION.fullmatch(position):
+                return False
+            self.cast_state.position = position
+            return True
 
-    def _poll_loop(self) -> None:
-        """轮询远程设备的播放进度"""
-        transport_check_counter = 0
-        last_status = self.cast_state.status  # 记录上次状态，用于检测变化
-        # 首次轮询前等待，让 DLNA 设备有时间加载媒体元数据
-        # 部分设备在收到 SetAVTransportURI+Play 后需要 2-3 秒才返回正确的
-        # TrackDuration/RelTime，否则持续返回 00:00:00
-        threading.Event().wait(2.0)
+    def _update_transport(self, generation, transport):
+        """旧请求可能在新一集开始后才返回，不能让它关闭新一集的轮询。"""
+        with self._media_lock:
+            if generation != self._media_generation or self._media_uri is None:
+                return
+            state = transport.get('CurrentTransportState')
+            previous = self.cast_state.status
+            event = "status_changed"
+            if transport.get('CurrentTransportStatus') == 'ERROR_OCCURRED':
+                self.cast_state.status = "error"
+                self.stop_poll()
+            elif state in ('STOPPED', 'NO_MEDIA_PRESENT'):
+                self.cast_state.status = "idle"
+                self.stop_poll()
+                event = "playback_stopped"
+            elif state == 'PLAYING':
+                self.cast_state.status = "playing"
+            elif state == 'PAUSED_PLAYBACK':
+                self.cast_state.status = "paused"
+            if self._poll_callback and previous != self.cast_state.status:
+                self._poll_callback(self.device_id, event)
 
-        while self._poll_running:
+    def _poll_loop(self, generation) -> None:
+        """仅推送当前媒体的真实进度；查询失败时不把缓存的片尾进度当新样本。"""
+        counter = 0
+        wait = threading.Event().wait
+        wait(1.0)
+        while self._poll_running and generation == self._media_generation:
             try:
-                with self._media_lock:
-                    generation = self._media_generation
                 pos_info = self.protocol.get_position_info()
-                self._update_progress(generation, pos_info)
-
-                # 传输状态只每 3 秒查一次（变化不频繁，减少网络开销）
-                transport_check_counter += 1
-                if transport_check_counter >= 3:
-                    transport_check_counter = 0
-                    transport_info = self.protocol.get_transport_info()
-                    state = transport_info.get('CurrentTransportState', '')
-                    if state == 'STOPPED':
-                        logger.info(f"Playback stopped on device: {self.device.display_name}")
-                        self.cast_state.status = "idle"
-                        self.stop_poll()
-                        # 触发回调通知前端
-                        if self._poll_callback:
-                            self._poll_callback(self.device_id, "playback_stopped")
-                        return
-                    elif state == 'PLAYING':
-                        self.cast_state.status = "playing"
-                    elif state == 'PAUSED_PLAYBACK':
-                        self.cast_state.status = "paused"
-
-                    # 检测状态变化，触发回调通知前端
-                    # 前端依赖 cast_state_changed 事件同步 simTimers 状态
-                    if self.cast_state.status != last_status:
-                        logger.info(f"Device {self.device.display_name} status changed: {last_status} -> {self.cast_state.status}")
-                        last_status = self.cast_state.status
-                        if self._poll_callback:
-                            self._poll_callback(self.device_id, "status_changed")
-
-                # 触发回调
-                if self._poll_callback:
-                    self._poll_callback(self.device_id, "progress_update")
-
+                pos = pos_info.get('RelTime')
+                reset = (isinstance(pos, str) and _DURATION.fullmatch(pos) and not _has_duration(pos)
+                         and _has_duration(self.cast_state.position))
+                counter += 1
+                # 片尾归零的设备先确认是否已停，避免用零覆盖最后的有效进度。
+                if reset:
+                    self._update_transport(generation, self.protocol.get_transport_info())
+                    counter = 0
+                if not self._poll_running or generation != self._media_generation:
+                    return
+                if self._update_progress(generation, pos_info):
+                    with self._media_lock:
+                        if self._poll_callback and generation == self._media_generation:
+                            self._poll_callback(self.device_id, "progress_update")
+                # 非零进度要先于同一轮的 STOPPED 发出，尤其是时长很短的视频。
+                if counter >= 3:
+                    counter = 0
+                    self._update_transport(generation, self.protocol.get_transport_info())
             except Exception as e:
                 logger.error(f"Polling failed for device {self.device.display_name}: {e}")
-
-            # 轮询间隔
-            threading.Event().wait(1.0)
+            wait(1.0)

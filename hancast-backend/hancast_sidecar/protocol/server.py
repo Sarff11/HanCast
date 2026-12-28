@@ -416,6 +416,7 @@ class DLNAServer:
 
         try:
             self._server = ThreadingHTTPServer(('0.0.0.0', self.port), DLNAHandler)
+            self.port = DLNAHandler.port = self._server.server_port
             self._thread = threading.Thread(
                 target=self._server.serve_forever,
                 daemon=True
@@ -426,7 +427,7 @@ class DLNAServer:
             if e.errno == 10013:  # Windows: 端口被占用
                 logger.warning(f"Port {self.port} is in use, trying random port")
                 self._server = ThreadingHTTPServer(('0.0.0.0', 0), DLNAHandler)
-                self.port = self._server.server_address[1]
+                self.port = DLNAHandler.port = self._server.server_port
                 self._thread = threading.Thread(
                     target=self._server.serve_forever,
                     daemon=True
@@ -440,6 +441,7 @@ class DLNAServer:
         """停止服务器"""
         if self._server:
             self._server.shutdown()
+            self._server.server_close()
             logger.info("DLNA server stopped")
 
     def get_port(self) -> int:

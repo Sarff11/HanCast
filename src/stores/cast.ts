@@ -1,8 +1,10 @@
-import { ref, computed, onMounted, onUnmounted } from 'vue'
+import { ref, computed, reactive } from 'vue'
 import { defineStore } from 'pinia'
 import type { CastState, CastSession } from '@/types/cast'
 import { createSession } from '@/types/cast'
 import type { UnlistenFn } from '@tauri-apps/api/event'
+import { resolveQueueItem } from '@/stores/media'
+import { hasPlaybackEnded, updatePlaybackEvidence, type PlaybackEvidence, type QueueItem } from '@/utils/playbackQueue'
 import {
   getCastState,
   getCastUrl,
@@ -29,7 +31,39 @@ export const useCastStore = defineStore('cast', () => {
   // ── Multi-device sessions ──
   const sessions = ref<Record<string, CastSession>>({})
   const focusedDeviceId = ref<string | null>(null)
-  const loading = ref(false)
+  const pending = reactive(new Map<string, symbol>())
+  const stopping = ref(0)
+  const loading = computed(() => pending.size > 0 || stopping.value > 0)
+  interface DeviceQueue {
+    items: QueueItem[]
+    index: number
+    autoPlay: boolean
+    busy: boolean
+    evidence: PlaybackEvidence | null
+    error: string | null
+  }
+  const queues = ref<Record<string, DeviceQueue>>({})
+  const hasQueue = (id: string) => !!queues.value[id]
+  const focusedQueue = computed(() => focusedDeviceId.value ? queues.value[focusedDeviceId.value] ?? null : null)
+  const focusedQueueBusy = computed(() => !!focusedQueue.value?.busy ||
+    (!!focusedDeviceId.value && pending.has(focusedDeviceId.value)))
+  const hasNextEpisode = computed(() => !!focusedQueue.value && focusedQueue.value.index + 1 < focusedQueue.value.items.length)
+
+  function clearQueue(id: string) {
+    pending.delete(id)
+    delete queues.value[id]
+  }
+
+  function advanceOnEnd(id: string, status: string): boolean {
+    const queue = queues.value[id]
+    if (!queue?.autoPlay || queue.busy || queue.error || queue.index + 1 >= queue.items.length) return false
+    if (!hasPlaybackEnded(queue.evidence, status, Date.now())) return false
+    queue.evidence = null
+    stopSim(id)
+    updateSession(id, { status: 'stopped' })
+    void nextEpisode(id)
+    return true
+  }
   let pollTimer: ReturnType<typeof setInterval> | null = null
 
   // ── Progress simulation timers ──
@@ -103,6 +137,7 @@ export const useCastStore = defineStore('cast', () => {
   }
 
   function removeSession(deviceId: string) {
+    clearQueue(deviceId)
     stopSim(deviceId)
     const { [deviceId]: _, ...rest } = sessions.value
     sessions.value = rest
@@ -184,8 +219,11 @@ export const useCastStore = defineStore('cast', () => {
         STOPPED: 'stopped',
       }
       for (const id of ids) {
+        const queueAtPoll = queues.value[id]
         try {
           const info = await getCastUrl(id)
+          // 这里读到的是缓存，不能重新计时或触发续播。
+          if (queueAtPoll !== queues.value[id] || queueAtPoll?.busy || pending.has(id)) continue
           const session = sessions.value[id]
           if (!session) continue
           const newStatus = statusMap[info.status] ?? session.status
@@ -286,10 +324,22 @@ export const useCastStore = defineStore('cast', () => {
   }
 
   // ── Cast actions ──
-  async function startCast(deviceId: string, mediaUri: string, mediaInfo?: { title?: string; mime_type?: string; thumbnail?: string | null }) {
-    loading.value = true
+  async function startCast(
+    deviceId: string, mediaUri: string,
+    mediaInfo?: { title?: string; mime_type?: string; thumbnail?: string | null },
+    queue?: { items: QueueItem[]; index: number; autoPlay?: boolean },
+    switching = false,
+  ): Promise<boolean> {
+    const request = Symbol()
+    pending.set(deviceId, request)
     try {
       await apiStartCast(deviceId, mediaUri, mediaInfo?.mime_type)
+      if (pending.get(deviceId) !== request) return false
+      if (queue && queue.items.length > 1) {
+        queues.value[deviceId] = { ...queue, autoPlay: queue.autoPlay ?? true, busy: false, evidence: null, error: null }
+      } else {
+        clearQueue(deviceId)
+      }
       // Preserve existing session's volume/mute if restarting on same device
       const existing = sessions.value[deviceId]
       sessions.value = {
@@ -300,7 +350,7 @@ export const useCastStore = defineStore('cast', () => {
           volume: existing?.volume ?? 80,
           is_muted: existing?.is_muted ?? false,
           media: {
-            media_type: 'url',
+            media_type: queue?.items[queue.index]?.kind === 'file' ? 'file' : 'url',
             uri: mediaUri,
             title: mediaInfo?.title ?? mediaUri.split('/').pop() ?? mediaUri,
             mime_type: mediaInfo?.mime_type ?? '',
@@ -310,22 +360,55 @@ export const useCastStore = defineStore('cast', () => {
           },
         },
       }
-      focusedDeviceId.value = deviceId
       startPolling()
-      openController(deviceId)
+      if (!switching) {
+        openController(deviceId)
+        void checkAutostartPrompt()
+      }
       // Start progress simulation immediately — don't wait for cast_state_changed event
       // The device will start playing very soon after apiStartCast succeeds
       startSim(deviceId)
 
-      // Check if we should prompt for autostart (first successful cast)
-      checkAutostartPrompt()
+      return true
     } catch (err) {
       const session = sessions.value[deviceId]
-      if (session) updateSession(deviceId, { status: 'error' })
+      if (pending.get(deviceId) === request && session && !queues.value[deviceId]) updateSession(deviceId, { status: 'error' })
       console.error('Failed to start cast:', err)
+      return false
     } finally {
-      loading.value = false
+      if (pending.get(deviceId) === request) pending.delete(deviceId)
     }
+  }
+
+  async function playEpisode(index: number, id = focusedDeviceId.value) {
+    if (!id || pending.has(id)) return
+    const queue = queues.value[id]
+    const item = queue?.items[index]
+    if (!queue || !item || queue.busy) return
+    queue.busy = true
+    queue.error = null
+    queue.evidence = null
+    try {
+      const info = await resolveQueueItem(item)
+      if (queues.value[id] !== queue || pending.has(id)) return
+      const ok = await startCast(id, info.uri, info, {
+        items: queue.items, index, autoPlay: queue.autoPlay,
+      }, true)
+      if (!ok && queues.value[id] === queue) queue.error = 'nextFailed'
+    } catch (err) {
+      if (queues.value[id] === queue) queue.error = 'nextFailed'
+      console.error('Failed to switch episode:', err)
+    } finally {
+      queue.busy = false
+    }
+  }
+
+  function nextEpisode(id = focusedDeviceId.value) {
+    if (id && queues.value[id]) return playEpisode(queues.value[id].index + 1, id)
+  }
+
+  function previousEpisode() {
+    if (focusedQueue.value) return playEpisode(focusedQueue.value.index - 1)
   }
 
   /** Check if we should show the autostart prompt (first successful cast) */
@@ -351,7 +434,12 @@ export const useCastStore = defineStore('cast', () => {
   }
 
   async function stopCast(deviceId?: string) {
-    loading.value = true
+    if (deviceId) clearQueue(deviceId)
+    else {
+      pending.clear()
+      queues.value = {}
+    }
+    stopping.value++
     try {
       await apiStopCast(deviceId)
     } catch (err) {
@@ -373,13 +461,14 @@ export const useCastStore = defineStore('cast', () => {
         stopPolling()
         showController.value = false
       }
-      loading.value = false
+      stopping.value--
     }
   }
 
   async function pauseCast(deviceId?: string) {
     const id = deviceId ?? focusedDeviceId.value
     if (!id) return
+    if (queues.value[id]) queues.value[id].evidence = null
     try {
       await apiPauseCast(id)
       stopSim(id)
@@ -404,6 +493,7 @@ export const useCastStore = defineStore('cast', () => {
   async function seek(position: string, deviceId?: string) {
     const id = deviceId ?? focusedDeviceId.value
     if (!id) return
+    if (queues.value[id]) queues.value[id].evidence = null
     try {
       await apiSeekCast(position, id)
       // Update position immediately for responsive UI
@@ -450,11 +540,13 @@ export const useCastStore = defineStore('cast', () => {
       const { listen } = await import('@tauri-apps/api/event')
 
       unlistenFns.push(
-        await listen<{ device_id?: string; status: string; position?: string; duration?: string; volume?: number; is_muted?: boolean }>('cast_state_changed', (event) => {
-          const { device_id, status, position, duration } = event.payload
+        await listen<{ source?: string; device_id?: string; status: string; position?: string; duration?: string; volume?: number; is_muted?: boolean }>('cast_state_changed', (event) => {
+          const { device_id, status, position, duration, source } = event.payload
+          if (source === 'receiver') return
           const mappedStatus: Record<string, CastSession['status']> = {
             PLAYING: 'playing',
             PAUSED: 'paused',
+            PAUSED_PLAYBACK: 'paused',
             STOPPED: 'stopped',
             NO_MEDIA_PRESENT: 'idle',
           }
@@ -469,6 +561,15 @@ export const useCastStore = defineStore('cast', () => {
 
           const session = sessions.value[targetId]
           if (!session) return
+          const queue = queues.value[targetId]
+          if (queue?.busy || pending.has(targetId)) return
+          if (queue) {
+            if (!device_id) return
+            if (advanceOnEnd(targetId, status)) return
+            queue.evidence = newStatus === 'playing' && position && duration
+              ? updatePlaybackEvidence(queue.evidence, status, position, duration, Date.now())
+              : null
+          }
 
           // Read current status BEFORE updating (guard depends on it)
           const prevStatus = sessions.value[targetId]?.status
@@ -502,20 +603,22 @@ export const useCastStore = defineStore('cast', () => {
           // Never remove sessions that are connecting, playing, or paused
           // (DLNA may send transient NO_MEDIA_PRESENT / STOPPED during playback)
           if (newStatus === 'stopped' || newStatus === 'idle') {
+            // 保留队列，设备未报告完整进度时仍可手动选择下一集。
+            if (queues.value[targetId]) return
             if (prevStatus === 'connecting' || prevStatus === 'playing' || prevStatus === 'paused') {
               return
             }
             const removeTargetId = targetId
             setTimeout(() => {
               const s = sessions.value[removeTargetId]
-              if (s && (s.status === 'stopped' || s.status === 'idle')) {
+              if (s && !queues.value[removeTargetId] && (s.status === 'stopped' || s.status === 'idle')) {
                 removeSession(removeTargetId)
               }
             }, 500)
             if (focusedDeviceId.value === targetId) {
               showController.value = false
             }
-            if (activeDeviceIds.value.length <= 1) {
+            if (activeDeviceIds.value.length === 0) {
               stopPolling()
             }
           }
@@ -526,6 +629,7 @@ export const useCastStore = defineStore('cast', () => {
         await listen<{ device_id?: string; message: string }>('cast_error', (event) => {
           const targetId = event.payload.device_id ?? focusedDeviceId.value
           if (targetId && sessions.value[targetId]) {
+            if (queues.value[targetId]) queues.value[targetId].evidence = null
             stopSim(targetId)
             updateSession(targetId, { status: 'error' })
           }
@@ -550,28 +654,31 @@ export const useCastStore = defineStore('cast', () => {
     }
   }
 
-  onMounted(() => {
-    fetchState().then(() => {
-      if (activeDeviceIds.value.length > 0) {
-        startPolling()
-      }
-    })
-    setupListeners()
-  })
+  async function startMonitoring() {
+    await Promise.all([fetchState(), setupListeners()])
+    if (activeDeviceIds.value.length) startPolling()
+  }
 
-  onUnmounted(() => {
+  function stopMonitoring() {
     stopPolling()
     stopAllSim()
-    unlistenFns.forEach((fn) => fn())
-  })
+    unlistenFns.splice(0).forEach(fn => fn())
+  }
 
   return {
     // Multi-device state
     sessions,
     focusedDeviceId,
     focusedSession,
+    focusedQueue,
+    focusedQueueBusy,
+    hasNextEpisode,
+    hasQueue,
+    startMonitoring,
+    stopMonitoring,
     activeDeviceIds,
     loading,
+    isStopping: computed(() => stopping.value > 0),
     showController,
 
     // Autostart prompt
@@ -600,6 +707,9 @@ export const useCastStore = defineStore('cast', () => {
     // Actions
     fetchState,
     startCast,
+    nextEpisode,
+    previousEpisode,
+    playEpisode,
     stopCast,
     pauseCast,
     resumeCast,

@@ -3,6 +3,7 @@ import { computed, onMounted } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useCastStore } from '@/stores/cast'
 import { useDeviceStore } from '@/stores/device'
+import QueueControls from '@/components/QueueControls.vue'
 
 const { t } = useI18n()
 const castStore = useCastStore()
@@ -99,7 +100,7 @@ onMounted(async () => {
         </button>
       </div>
 
-      <button class="ctrl__stop" @click.stop="castStore.stopCast()" :disabled="castStore.loading">
+      <button class="ctrl__stop" @click.stop="castStore.stopCast(castStore.focusedDeviceId ?? undefined)" :disabled="castStore.isStopping">
         {{ t('cast.stop') }}
       </button>
     </template>
@@ -143,20 +144,15 @@ onMounted(async () => {
 
       <!-- Playback -->
       <div class="ctrl__pb">
-        <button class="ctrl__pb-btn" @click.stop>
-          <svg viewBox="0 0 24 24" width="14" height="14" fill="currentColor"><polygon points="19 20 9 12 19 4 19 20"/><line x1="5" y1="19" x2="5" y2="5" stroke="currentColor" stroke-width="2"/></svg>
-        </button>
         <button class="ctrl__pb-btn ctrl__pb-main" @click.stop="togglePlayPause">
           <svg v-if="isPlaying" viewBox="0 0 24 24" width="18" height="18" fill="currentColor"><rect x="6" y="4" width="4" height="16" rx="1"/><rect x="14" y="4" width="4" height="16" rx="1"/></svg>
           <svg v-else viewBox="0 0 24 24" width="18" height="18" fill="currentColor"><polygon points="5 3 19 12 5 21 5 3"/></svg>
         </button>
-        <button class="ctrl__pb-btn" @click.stop>
-          <svg viewBox="0 0 24 24" width="14" height="14" fill="currentColor"><polygon points="5 4 15 12 5 20 5 4"/><line x1="19" y1="5" x2="19" y2="19" stroke="currentColor" stroke-width="2"/></svg>
-        </button>
       </div>
 
       <!-- Stop -->
-      <button class="ctrl__stop" @click.stop="castStore.stopCast()" :disabled="castStore.loading">
+      <QueueControls />
+      <button class="ctrl__stop" @click.stop="castStore.stopCast(castStore.focusedDeviceId ?? undefined)" :disabled="castStore.isStopping">
         {{ t('cast.stop') }}
       </button>
     </template>

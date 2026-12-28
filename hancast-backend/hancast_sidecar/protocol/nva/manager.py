@@ -74,8 +74,10 @@ class NvaManager:
             session.send_command(command, params)
 
     def set_active(self, session: NvaSession) -> None:
-        self.active_session = session
+        with self.service.protocol.playback_lock:
+            self.active_session = session
 
     def clear_active(self, session: NvaSession) -> None:
-        if self.active_session is session:
-            self.active_session = None
+        with self.service.protocol.playback_lock:
+            if self.active_session is session:
+                self.active_session = None

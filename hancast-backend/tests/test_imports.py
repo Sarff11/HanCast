@@ -87,6 +87,7 @@ class TestImports(unittest.TestCase):
         from hancast_sidecar.commands import CommandHandler
 
         handler = CommandHandler()
+        self.addCleanup(handler.cleanup)
         self.assertIsNotNone(handler)
 
     def test_main(self):

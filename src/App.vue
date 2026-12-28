@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { onMounted, onUnmounted } from 'vue'
+import { useCastStore } from '@/stores/cast'
 import { useSettingsStore } from '@/stores/settings'
 import { useThemeStore } from '@/stores/theme'
 import { useGuardStore } from '@/stores/guard'
@@ -7,6 +8,7 @@ import { useUpdateStore } from '@/stores/update'
 import GuardConfirmModal from '@/components/GuardConfirmModal.vue'
 import UpdateModal from '@/components/UpdateModal.vue'
 
+const castStore = useCastStore()
 const settingsStore = useSettingsStore()
 const themeStore = useThemeStore()
 const guardStore = useGuardStore()
@@ -18,6 +20,7 @@ function onContextMenu(e: MouseEvent) {
 }
 
 onMounted(() => {
+  void castStore.startMonitoring()
   settingsStore.fetchSettings()
   if (!import.meta.env.DEV) {
     document.addEventListener('contextmenu', onContextMenu)
@@ -25,6 +28,7 @@ onMounted(() => {
 })
 
 onUnmounted(() => {
+  castStore.stopMonitoring()
   document.removeEventListener('contextmenu', onContextMenu)
 })
 </script>

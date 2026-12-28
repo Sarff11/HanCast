@@ -33,7 +33,7 @@ const renameInput = ref('')
 const deviceSession = computed(() => castStore.getSession(props.device.id))
 const isCastingToDevice = computed(() => {
   const s = deviceSession.value
-  return !!s && ['connecting', 'playing', 'paused'].includes(s.status)
+  return !!s && (castStore.hasQueue(props.device.id) || ['connecting', 'playing', 'paused'].includes(s.status))
 })
 
 const castingTitle = computed(() => {
@@ -81,11 +81,8 @@ function isOffline() {
 
 function onCast() {
   if (!isOnline() || !mediaStore.mediaInfo) return
-  castStore.startCast(props.device.id, mediaStore.mediaInfo.uri, {
-    title: mediaStore.mediaInfo.title,
-    mime_type: mediaStore.mediaInfo.mime_type,
-    thumbnail: mediaStore.mediaInfo.thumbnail,
-  })
+  const media = mediaStore.mediaInfo
+  void castStore.startCast(props.device.id, media.uri, media, mediaStore.preparedQueue)
 }
 
 async function onRestoreController() {

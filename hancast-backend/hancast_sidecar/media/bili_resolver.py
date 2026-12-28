@@ -12,7 +12,7 @@ import time
 import hashlib
 import logging
 import requests
-from urllib.parse import urlparse, quote
+from urllib.parse import urlparse, quote, parse_qs
 
 logger = logging.getLogger("hancast.media.bili")
 
@@ -93,7 +93,9 @@ class BiliResolver:
             }
         """
         # 1. 提取 BV号
-        bvid = self._extract_bvid(url)
+        resolved = self._expand_short_url(url)
+        match = re.search(r"(BV[a-zA-Z0-9]{10})", resolved)
+        bvid = match.group(1) if match else None
         if not bvid:
             raise ValueError(f"无法从URL提取BV号: {url}")
 
@@ -103,25 +105,38 @@ class BiliResolver:
         # 3. 获取视频信息
         info = self._fetch_video_info(bvid, cookie)
 
-        # 4. 多线路取流
-        video_url, audio_url = self._get_stream_url(bvid, info["cid"], cookie)
+        # 分 P 的 cid 各不相同，必须按链接中的 p 参数取流。
+        pages = info.get("pages") or [{"cid": info["cid"], "page": 1}]
+        requested = (parse_qs(urlparse(url).query).get("p")
+                     or parse_qs(urlparse(resolved).query).get("p") or ["1"])[0]
+        try:
+            page_number = int(requested)
+        except (ValueError, TypeError):
+            raise ValueError("无效的分 P 序号") from None
+        selected = next((p for i, p in enumerate(pages, 1)
+                         if p.get("page", i) == page_number), None)
+        if selected is None or not selected.get("cid"):
+            raise ValueError("请求的分 P 不存在")
+        video_url, audio_url = self._get_stream_url(bvid, selected["cid"], cookie)
+        episode_list = [{
+            "title": f'{info["title"]} · {p.get("part") or "P" + str(p.get("page", i))}',
+            "url": f'https://www.bilibili.com/video/{bvid}?p={p.get("page", i)}',
+        } for i, p in enumerate(pages, 1)]
 
         return {
-            "title": info["title"],
+            "title": episode_list[pages.index(selected)]["title"] if len(pages) > 1 else info["title"],
             "video_url": video_url,
             "audio_url": audio_url,
             "cover_url": info["pic"],
             "bvid": bvid,
             "author": info.get("author", ""),
-            "duration": info.get("duration"),
+            "duration": selected.get("duration") or (info.get("duration") if len(pages) == 1 else None),
+            "pages": episode_list,
+            "episode_index": pages.index(selected),
         }
 
-    def _extract_bvid(self, url: str) -> str | None:
-        """从各种格式中提取 BV号"""
-        # 直接是 BV号
-        if re.match(r"BV[a-zA-Z0-9]{10}", url):
-            return url[:12]
-
+    def _expand_short_url(self, url: str) -> str:
+        """保留跳转链接中的分 P 参数。"""
         # b23.tv 短链
         m = re.search(r"b23\.tv/(\w+)", url)
         if m:
@@ -131,15 +146,12 @@ class BiliResolver:
                     allow_redirects=False, timeout=5,
                 )
                 loc = r.headers.get("Location", "")
-                m2 = re.search(r"(BV[a-zA-Z0-9]{10})", loc)
-                if m2:
-                    return m2.group(1)
+                if loc:
+                    return loc
             except Exception as e:
                 logger.warning(f"b23.tv 短链解析失败: {e}")
 
-        # 标准 URL 中匹配
-        m = re.search(r"(BV[a-zA-Z0-9]{10})", url)
-        return m.group(1) if m else None
+        return url
 
     def _get_anti_crawl_cookie(self) -> str:
         """采集反爬 Cookie (buvid3 + buvid4)"""
@@ -176,15 +188,12 @@ class BiliResolver:
             raise ValueError(f"B站API错误: {data.get('message', '未知')}")
 
         d = data["data"]
-        # 计算总时长
-        duration = sum(p.get("duration", 0) for p in d.get("pages", []))
-
         return {
             "cid": d["cid"],
             "title": d["title"],
             "pic": d.get("pic", ""),
             "author": d.get("owner", {}).get("name", ""),
-            "duration": duration if duration > 0 else None,
+            "duration": d.get("duration"),
             "pages": d.get("pages", []),
         }
 

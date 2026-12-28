@@ -45,6 +45,7 @@ function captureFrame(video: HTMLVideoElement) {
 
 function extractVideoThumb(url: string) {
   videoThumb.value = null
+  const source = mediaStore.mediaInfo?.uri
   const video = document.createElement('video')
   video.muted = true
   video.preload = 'auto'
@@ -57,7 +58,7 @@ function extractVideoThumb(url: string) {
   const finish = () => {
     if (done) return
     done = true
-    captureFrame(video)
+    if (mediaStore.mediaInfo?.uri === source) captureFrame(video)
     video.pause()
     video.removeAttribute('src')
     video.remove()
@@ -283,6 +284,11 @@ function onHtmlDrop(e: DragEvent) {
   // Browser dev mode only: try to extract URL from DataTransfer
   const dt = e.dataTransfer
   if (!dt) return
+  if (!inTauri && dt.files.length) {
+    const files = Array.from(dt.files)
+    void mediaStore.parseFiles(files.map(file => file.name), files)
+    return
+  }
 
   if (dt.types.includes('text/uri-list')) {
     const raw = dt.getData('text/uri-list')
@@ -336,7 +342,7 @@ onMounted(async () => {
           if (paths && paths.length > 0) {
             // File drop: has absolute path
             showPasteHint.value = false
-            mediaStore.parseFile(paths[0])
+            void mediaStore.parseFiles(paths)
           } else {
             // URL drag from browser: paths is empty
             // WebView2 blocks HTML5 DataTransfer access, so we can't extract
@@ -406,22 +412,18 @@ async function onCast() {
 
   // Has suitable device → cast directly
   if (mediaStore.mediaInfo) {
-    await castStore.startCast(targetDevice.id, mediaStore.mediaInfo.uri, {
-      title: mediaStore.mediaInfo.title,
-      mime_type: mediaStore.mediaInfo.mime_type,
-      thumbnail: mediaStore.mediaInfo.thumbnail,
-    })
+    await castPrepared(targetDevice.id)
   }
 }
 
 async function onSelectDevice(deviceId: string) {
   showDeviceModal.value = false
+  await castPrepared(deviceId)
+}
+
+async function castPrepared(deviceId: string) {
   if (mediaStore.mediaInfo) {
-    await castStore.startCast(deviceId, mediaStore.mediaInfo.uri, {
-      title: mediaStore.mediaInfo.title,
-      mime_type: mediaStore.mediaInfo.mime_type,
-      thumbnail: mediaStore.mediaInfo.thumbnail,
-    })
+    await castStore.startCast(deviceId, mediaStore.mediaInfo.uri, mediaStore.mediaInfo, mediaStore.preparedQueue)
   }
 }
 
@@ -435,14 +437,14 @@ async function openFilePicker() {
   try {
     const { open } = await import('@tauri-apps/plugin-dialog')
     const selected = await open({
-      multiple: false,
+      multiple: true,
       filters: [{
         name: 'Media',
         extensions: ['mp4', 'mkv', 'avi', 'mov', 'webm', 'flv', 'mp3', 'flac', 'wav', 'aac', 'ogg', 'm4a', 'jpg', 'jpeg', 'png', 'gif', 'bmp', 'webp']
       }]
     })
-    if (selected && typeof selected === 'string') {
-      await mediaStore.parseFile(selected)
+    if (selected) {
+      await mediaStore.parseFiles(Array.isArray(selected) ? selected : [selected])
     }
   } catch (err: any) {
     pickerError.value = String(err?.message ?? err)
@@ -454,10 +456,11 @@ async function openFilePicker() {
 const fileInput = ref<HTMLInputElement>()
 function onFileSelected(e: Event) {
   const input = e.target as HTMLInputElement
-  const file = input.files?.[0]
-  if (file) {
-    mediaStore.parseFile(file)
+  const files = Array.from(input.files ?? [])
+  if (files.length) {
+    void mediaStore.parseFiles(files.map(file => file.name), files)
   }
+  input.value = ''
 }
 </script>
 
@@ -477,6 +480,7 @@ function onFileSelected(e: Event) {
     <input
       ref="fileInput"
       type="file"
+      multiple
       accept="video/*,audio/*,image/*"
       style="display: none"
       @change="onFileSelected"
@@ -555,6 +559,19 @@ function onFileSelected(e: Event) {
           {{ t('devices.cast') }}
         </button>
       </div>
+    </div>
+
+    <div v-if="mediaStore.queueItems.length > 1" class="media-input__queue">
+      <div class="media-input__queue-head">
+        <strong>{{ t('queue.title') }} · {{ mediaStore.queueItems.length }}</strong>
+        <span>{{ t('queue.autoHint') }}</span>
+      </div>
+      <p v-if="translatedError && mediaStore.isReady" class="media-input__error" role="alert">{{ translatedError }}</p>
+      <button v-for="(item, index) in mediaStore.queueItems" :key="index" :title="item.title"
+        :aria-current="mediaStore.isReady && index === mediaStore.queueIndex ? 'true' : undefined"
+        :disabled="mediaStore.isParsing" @click="mediaStore.selectEpisode(index)">
+        {{ index + 1 }}. {{ item.title }}
+      </button>
     </div>
 
     <!-- ═══ URL Input Bar (hidden when ready) ═══ -->
@@ -1073,5 +1090,42 @@ function onFileSelected(e: Event) {
   50% {
     transform: translateY(-8px);
   }
+}
+.media-input__queue {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  width: 100%;
+  max-height: 132px;
+  overflow-y: auto;
+  padding: 0 4px;
+  font-size: 13px;
+}
+.media-input__queue-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+.media-input__queue button {
+  flex: none;
+  text-align: left;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  overflow: hidden;
+  border: 0;
+  border-radius: 6px;
+  padding: 6px 8px;
+  color: inherit;
+  background: transparent;
+  cursor: pointer;
+}
+.media-input__queue button:hover { background: var(--bg-secondary); }
+.media-input__queue button[aria-current] {
+  color: var(--primary);
+  background: var(--primary-light);
+  font-weight: 600;
 }
 </style>

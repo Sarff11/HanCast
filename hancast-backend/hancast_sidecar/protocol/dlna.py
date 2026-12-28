@@ -141,7 +141,13 @@ class DLNAProtocol:
 
         # 设备确认 (Device Guard)
         self._device_guard = None
-        self._caller_ip: Optional[str] = None
+        self._caller_context = threading.local()
+        self.playback_lock = threading.RLock()
+        self._last_duration = ''
+        self._at_eof = False
+        self._active_cast_ip: Optional[str] = None
+        self._has_active_cast = False
+        self._next_media = None
 
         # Seek 防抖：记录 SetAVTransportURI 的时间戳，
         # 用于忽略投屏控制器在播放初期发送的冗余 Seek(0) 命令
@@ -149,6 +155,14 @@ class DLNAProtocol:
 
         self.init_services()  # create services handle function from xml file
         self.init_state()  # set default value
+
+    @property
+    def _caller_ip(self):
+        return getattr(self._caller_context, 'ip', None)
+
+    @_caller_ip.setter
+    def _caller_ip(self, value):
+        self._caller_context.ip = value
 
     def set_callbacks(
         self,
@@ -580,7 +594,7 @@ class DLNAProtocol:
                 data[arg.name] = Argument(
                     arg.name, arg.state,
                     param[arg.name] if arg.name in param else None)
-                if arg.name in param:
+                if arg.name in param and action not in ('SetAVTransportURI', 'SetNextAVTransportURI'):
                     self.set_state(arg.state, param[arg.name])
             try:
                 res = getattr(self, method)(data)
@@ -697,46 +711,81 @@ class DLNAProtocol:
                 approved = self._device_guard.wait_for_confirm(pending)
                 if not approved:
                     logger.warning(f"Cast rejected by user: {self._caller_ip}")
-                    # 拒绝后重置状态，确保控制器轮询时看到"无媒体"
-                    self.set_state('TransportState', 'STOPPED')
-                    self.set_state('TransportStatus', 'OK')
                     raise Exception("Cast rejected by user")
 
         uri = data['CurrentURI'].value
-        logger.info(f"SetAVTransportURI: {uri}")
+        if not uri:
+            return self.AVTransport_Stop(data)
+        with self.playback_lock:
+            self._active_cast_ip = self._caller_ip
+            self._has_active_cast = True
+            self._load_media(uri, data['CurrentURIMetaData'].value or '')
+        return {}
+
+    def _set_next(self, uri='', metadata=''):
+        self._next_media = (uri, metadata) if uri else None
+        self.set_state('NextAVTransportURI', uri)
+        self.set_state('NextAVTransportURIMetaData', metadata if uri else '')
+        actions = 'Play,Pause,Stop,Seek' if self._has_active_cast else ''
+        self.set_state('CurrentTransportActions', actions + (',Next' if uri else ''))
+
+    def _release_cast(self):
+        self._active_cast_ip = None
+        self._has_active_cast = False
+        self._set_next()
+
+    def _load_media(self, uri, metadata):
+        """首次加载和切集使用相同的标题、进度、转投及请求头处理。"""
+        self._set_next()
         self._last_set_uri_time = time.time()
-        self.set_state_url(uri)
-        title = "HanCast"
-        try:
-            meta = etree.fromstring(data['CurrentURIMetaData'].value.encode())
-            title_xml = meta.find('.//{{{}}}title'.format(meta.nsmap['dc']))
-            if title_xml is not None and title_xml.text is not None:
-                title = title_xml.text
-            metadata = etree.tostring(meta, encoding="UTF-8", xml_declaration=False)
-        except Exception as e:
-            logger.error(str(e))
-            logger.error(data['CurrentURIMetaData'].value)
-            self.set_state('CurrentTrackMetaData', data['CurrentURIMetaData'].value)
-        else:
-            self.set_state('CurrentTrackMetaData', metadata.decode())
-        self.set_state('CurrentTrackTitle', title)
+        self._at_eof = False
+        self._last_duration = ''
+        title = 'HanCast'
+        if metadata:
+            try:
+                root = etree.fromstring(metadata.encode())
+                title = root.findtext('.//{*}title') or title
+            except (ValueError, etree.XMLSyntaxError):
+                logger.warning('Invalid media metadata')
+        self.set_state('AVTransportURI', uri)
+        self.set_state('AVTransportURIMetaData', metadata)
         self.set_state('CurrentTrackURI', uri)
-        self.set_state('RelativeTimePosition', '00:00:00')
-        self.set_state('AbsoluteTimePosition', '00:00:00')
-        # 标准 DLNA 流程: SetAVTransportURI → PAUSED_PLAYBACK → Play → PLAYING
-        # 抖音/乐播SDK 依赖状态从 PAUSED_PLAYBACK 转换到 PLAYING 的事件通知
-        # 来确认投屏成功，直接设为 PLAYING 会导致控制层状态机无法推进
-        self.set_state('TransportState', 'PAUSED_PLAYBACK')
-        self.set_state('TransportStatus', 'OK')
-        # 调用渲染器加载媒体并自动播放
+        self.set_state('CurrentTrackMetaData', metadata)
+        self.set_state('CurrentTrackTitle', title)
+        self.set_state('NumberOfTracks', 1)
+        self.set_state('CurrentTrack', 1)
+        self.set_state_position('00:00:00')
+        self.set_state_duration('00:00:00')
+        # 部分控制器依赖 PAUSED_PLAYBACK → PLAYING 确认起播。
+        self.set_state_pause()
         if self._renderer:
-            # 先设置标题，再加载 URL，确保 Lua 脚本在 file-loaded 之前收到标题
             self._renderer.set_media_title(title)
-            # http-header-fields 是 mpv 全局属性，NVA 会话设过 B 站 Referer/UA，
-            # 普通 DLNA 投屏前必须清掉，否则请求会带上无关的防盗链头
             self._renderer.set_media_http_headers({})
-            self._renderer.set_media_url(uri, recast_source=True)
+            if self._renderer.set_media_url(uri, recast_source=True) is False:
+                self.set_state_transport_error()
+                return
             self._renderer.set_media_resume()
+
+    def AVTransport_SetNextAVTransportURI(self, data):
+        with self.playback_lock:
+            if not self._has_active_cast or self._caller_ip != self._active_cast_ip:
+                raise Exception('Next URI rejected: controller does not own the current cast')
+            self._set_next(data['NextURI'].value or '', data['NextURIMetaData'].value or '')
+            logger.info('DLNA 已接收下一集' if self._next_media else 'DLNA 已取消下一集')
+        return {}
+
+    def _play_next_media(self):
+        # SOAP Next 和 MPV 的自然结束可能同时到达，在同一把锁内只消费一次。
+        if not self._next_media or not self._renderer:
+            return False
+        logger.info('DLNA 开始切换下一集')
+        self._load_media(*self._next_media)
+        return True
+
+    def AVTransport_Next(self, data):
+        with self.playback_lock:
+            if self._caller_ip != self._active_cast_ip or not self._play_next_media():
+                raise Exception('Next rejected: no queued media or controller does not own the cast')
         return {}
 
     def AVTransport_Play(self, data):
@@ -775,20 +824,26 @@ class DLNAProtocol:
         return {}
 
     def AVTransport_Stop(self, data):
-        logger.info("Stop")
-        if self._renderer:
-            self._renderer.set_media_stop()
-        self.set_state('TransportState', 'STOPPED')
+        with self.playback_lock:
+            self._release_cast()
+            self._at_eof = False
+            if self._renderer:
+                self._renderer.set_media_stop()
+            self.set_state_stop()
         return {}
 
-    # The following methods are usually used to update the states of
-    # DLNA Renderer according to the status obtained from the player.
-
     def set_state_position(self, data: str):
+        # MPV 卸载文件会把时长与位置清零。保留终点，供手机轮询判断自然结束。
+        if self._at_eof:
+            return
         self.set_state('RelativeTimePosition', data)
         self.set_state('AbsoluteTimePosition', data)
 
     def set_state_duration(self, data: str):
+        if self._at_eof:
+            return
+        if self._has_active_cast and data and data.strip('0:.'):
+            self._last_duration = data
         self.set_state('CurrentTrackDuration', data)
         self.set_state('CurrentMediaDuration', data)
 
@@ -799,18 +854,40 @@ class DLNAProtocol:
         self.set_state_transport('PLAYING')
 
     def set_state_stop(self):
-        self.set_state_transport('STOPPED')
+        with self.playback_lock:
+            if self._at_eof:
+                return  # 同一条 DLNA 媒体的 idle，结束状态已经发过
+            self._release_cast()
+            # end-file(error) 后 MPV 还会报告 idle，保留错误供控制器查询。
+            if self.get_state('TransportStatus') != 'ERROR_OCCURRED':
+                self.set_state_transport('STOPPED')
 
     def set_state_eof(self):
-        self.set_state_transport('NO_MEDIA_PRESENT')
+        with self.playback_lock:
+            if self._at_eof or self._play_next_media():
+                return
+            if not self._has_active_cast:
+                # NVA 使用此内部状态通知会话决定是否自动取下一集。
+                self.set_state_transport('NO_MEDIA_PRESENT')
+                return
+            logger.info('DLNA 当前媒体已播完，发送端未预送下一集，等待新的投屏指令')
+            if self._last_duration:
+                self.set_state_duration(self._last_duration)
+                self.set_state_position(self._last_duration)
+            # 仍保留当前 URI。手机在 end-file 和 idle 之间轮询也应读到同一结果。
+            self._at_eof = True
+            self._release_cast()
+            self.set_state_transport('STOPPED')
 
     def set_state_transport(self, data: str):
         self.set_state('TransportState', data)
         self.set_state('TransportStatus', 'OK')
 
     def set_state_transport_error(self):
-        self.set_state('TransportState', 'STOPPED')
-        self.set_state('TransportStatus', 'ERROR_OCCURRED')
+        with self.playback_lock:
+            self._release_cast()
+            self.set_state('TransportStatus', 'ERROR_OCCURRED')
+            self.set_state('TransportState', 'STOPPED')
 
     def set_state_mute(self, data: bool):
         self.set_state('Mute', data)
@@ -825,7 +902,13 @@ class DLNAProtocol:
         self.set_state('DisplayCurrentSubtitle', data)
 
     def set_state_url(self, data: str):
-        self.set_state('CurrentTrackURI', data)
+        # 非 SOAP 来源（切换协议、NVA）不能继承旧 DLNA 会话的待播地址。
+        with self.playback_lock:
+            self._release_cast()
+            self._at_eof = False
+            self._last_duration = ''
+            self.set_state('CurrentTrackURI', data)
+            self.set_state('AVTransportURI', data)
 
     def get_state_title(self) -> str:
         return self.get_state('CurrentTrackTitle')

@@ -1,8 +1,9 @@
 <script setup lang="ts">
-import { ref, computed, onMounted } from 'vue'
+import { ref, computed, watch, onMounted } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useCastStore } from '@/stores/cast'
 import { useDeviceStore } from '@/stores/device'
+import QueueControls from '@/components/QueueControls.vue'
 
 const { t } = useI18n()
 const castStore = useCastStore()
@@ -48,6 +49,7 @@ const previewUrl = computed(() => {
 
   // Prefer thumbnail (e.g. Bilibili cover image, already proxied)
   if (info.thumbnail) return info.thumbnail
+  if (!isImage.value) return null
 
   // Local file → asset:// URL
   if (info.uri && convertFileSrc.value && !info.uri.startsWith('http')) {
@@ -64,6 +66,11 @@ const previewUrl = computed(() => {
 const isPlaying = computed(() => castStore.castState.status === 'playing')
 
 async function togglePlayPause() {
+  if (castStore.focusedQueueBusy) return
+  if (castStore.focusedQueue && ['idle', 'stopped', 'error'].includes(castStore.castState.status)) {
+    await castStore.playEpisode(castStore.focusedQueue.index)
+    return
+  }
   if (isPlaying.value) await castStore.pauseCast()
   else await castStore.resumeCast()
 }
@@ -107,18 +114,14 @@ const seekLockedPct = ref(0)       // 锁定的百分比位置
 const seekDragging = ref(false)    // 是否正在拖动
 const seekPreview = ref(0)         // 拖动中的预览值
 
-// 当后端报告的位置接近锁定目标时，自动解锁
-// (watch positionSeconds 的变化)
-const _unlockCheck = computed(() => {
-  const pos = castStore.positionSeconds
-  const dur = castStore.durationSeconds
-  if (!seekLocked.value || dur <= 0) return pos
-  const targetSec = (seekLockedPct.value / 100) * dur
-  // 后端位置与 seek 目标相差 < 3 秒 → 认为 seek 生效，解锁
-  if (Math.abs(pos - targetSec) < 3) {
+watch(() => [castStore.positionSeconds, castStore.durationSeconds], ([pos, dur]) => {
+  if (seekLocked.value && dur > 0 && Math.abs(pos - seekLockedPct.value * dur / 100) < 3) {
     seekLocked.value = false
   }
-  return pos
+})
+watch([() => castStore.focusedDeviceId, () => castStore.castState.media?.uri], () => {
+  seekLocked.value = false
+  seekDragging.value = false
 })
 
 const displayProgress = computed(() => {
@@ -148,7 +151,7 @@ const displayPosition = computed(() => {
   return formatTime(castStore.positionSeconds)
 })
 const displayDuration = computed(() => formatTime(castStore.durationSeconds))
-const canSeek = computed(() => castStore.isCasting)
+const canSeek = computed(() => ['playing', 'paused'].includes(castStore.castState.status) && !castStore.focusedQueueBusy)
 
 function onSeekInput(e: Event) {
   seekDragging.value = true
@@ -207,7 +210,8 @@ onMounted(async () => {
               </div>
             </div>
             <div class="ctrl__name">{{ mediaTitle }}</div>
-            <button class="ctrl__stop" @click="castStore.stopCast(castStore.focusedDeviceId ?? undefined)" :disabled="castStore.loading">
+            <QueueControls />
+            <button class="ctrl__stop" @click="castStore.stopCast(castStore.focusedDeviceId ?? undefined)" :disabled="castStore.isStopping">
               {{ t('cast.stop') }}
             </button>
           </template>
@@ -282,8 +286,10 @@ onMounted(async () => {
               </div>
             </div>
 
+            <QueueControls />
+
             <!-- Stop -->
-            <button class="ctrl__stop" @click="castStore.stopCast(castStore.focusedDeviceId ?? undefined)" :disabled="castStore.loading">
+            <button class="ctrl__stop" @click="castStore.stopCast(castStore.focusedDeviceId ?? undefined)" :disabled="castStore.isStopping">
               {{ t('cast.stop') }}
             </button>
           </template>
@@ -308,7 +314,8 @@ onMounted(async () => {
 
 /* ── Modal ── */
 .ctrl-modal {
-  width: 240px;
+  width: min(278px, 94vw);
+  max-height: 94vh;
   background: rgba(248, 248, 248, 0.95);
   backdrop-filter: blur(20px);
   -webkit-backdrop-filter: blur(20px);
@@ -318,7 +325,7 @@ onMounted(async () => {
   flex-direction: column;
   align-items: center;
   padding: 0;
-  overflow: hidden;
+  overflow-y: auto;
   font-family: var(--font);
   user-select: none;
 }

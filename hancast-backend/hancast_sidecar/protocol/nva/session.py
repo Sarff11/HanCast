@@ -119,6 +119,10 @@ class NvaSession:
 
         # Play / PlayUrl 参数
         self.title = ""
+        self._card = None
+        self._episode_index = -1
+        self._next_thread = None
+        self._stream_url = ""
         self._title_cid = ""   # 标题对应的 cid，切清晰度时避免重复请求卡片接口
         self.aid = ""
         self.oid = ""
@@ -178,8 +182,10 @@ class NvaSession:
 
     def close(self) -> None:
         """结束会话：作废下载中的弹幕，清掉为 B 站设的 HTTP 头。"""
-        was_active = self.manager.active_session is self
-        self.running = False
+        with self.protocol.playback_lock:
+            was_active = self.manager.active_session is self
+            self.running = False
+            self._next_thread = None
         with self._danmaku_lock:
             self._danmaku_generation += 1
             self._media_loaded = False
@@ -317,17 +323,19 @@ class NvaSession:
 
     def _cmd_Stop(self, counter, params):
         self.send_response(counter)
-        if not self._require_active():
-            return
-        self.renderer.set_media_stop()
-        self.renderer.set_media_http_headers({})
+        with self.protocol.playback_lock:
+            if not self._require_active():
+                return
+            self._cancel_next()
+            self.renderer.set_media_stop()
+            self.renderer.set_media_http_headers({})
+            self.manager.clear_active(self)
         self.title = ""
         self._pending_audio = None
         self._reset_danmaku()
         self._media_loaded = False
         self._awaiting_play = False
         self._set_play_state(constants.PLAY_STATE_STOPPED)
-        self.manager.clear_active(self)
 
     def _cmd_Seek(self, counter, params):
         self.send_response(counter)
@@ -375,6 +383,9 @@ class NvaSession:
         if not self.cid:
             logger.warning("NVA SwitchQn: 当前没有可切换的播放内容")
             return
+        with self.protocol.playback_lock:
+            self._next_thread = None
+            self._media_loaded = False
         self.desire_qn = _as_int(params.get("qn"), 0)
         self._play_current(start=_parse_time(self.protocol.get_state_position()))
 
@@ -384,6 +395,8 @@ class NvaSession:
             self._set_play_state(constants.PLAY_STATE_STOPPED)
             return
 
+        with self.protocol.playback_lock:
+            self._cancel_next()
         self.aid = str(params.get("aid", ""))
         self.oid = str(params.get("oid", self.aid))
         self.cid = _safe_cid(params.get("cid"))
@@ -421,6 +434,9 @@ class NvaSession:
             self._set_play_state(constants.PLAY_STATE_STOPPED)
             return
 
+        with self.protocol.playback_lock:
+            self._cancel_next()
+        self.cid = ""
         self.title = str(params.get("title", "") or "")
         self._pending_audio = None
         self._reset_danmaku()
@@ -481,6 +497,11 @@ class NvaSession:
             self._set_play_state(constants.PLAY_STATE_STOPPED)
             return
 
+        with self.protocol.playback_lock:
+            if self.running and self.manager.active_session is self:
+                self._play_result(result, start)
+
+    def _play_result(self, result, start):
         logger.info(f"NVA 取流成功 请求qn={self.desire_qn} 实际qn={result.qn.get('curQn')} "
                     f"dash音轨={'有' if result.audio_url else '无'} url={result.url[:120]}")
         if self.desire_qn and result.qn.get("curQn") != self.desire_qn:
@@ -531,9 +552,17 @@ class NvaSession:
             logger.warning(f"NVA 取标题失败: {exc}")
             return
 
+        self._card = card
+        # 接口未找到当前 cid 时 index 也可能为 0，不能据此播放第二集。
+        self._episode_index = next((i for i, item in enumerate(card.items)
+                                    if self.cid and str(item.cid) == self.cid), -1)
+        self._apply_card_title()
+
+    def _apply_card_title(self):
+        card = self._card
         parts = [(card.title or "").strip()]
-        if 0 <= card.index < len(card.items):
-            parts.append((card.items[card.index].title or "").strip())
+        if self._episode_index >= 0:
+            parts.append((card.items[self._episode_index].title or "").strip())
         parts = [part for part in parts if part]
         if not parts:
             return
@@ -545,12 +574,71 @@ class NvaSession:
         self._title_cid = self.cid
         logger.info(f"NVA 标题: {title}")
 
+    def _cancel_next(self):
+        self._next_thread = None
+        self._card = None
+        self._episode_index = -1
+        self._title_cid = ""
+        self._media_loaded = False
+
+    def _start_next(self):
+        index = self._episode_index + 1
+        if (not self.running or not self._media_loaded or self.playurl_type not in (1, 2)
+                or not self._card or not 0 < index < len(self._card.items)
+                or self.protocol.get_state_url() != self._stream_url):
+            return False
+        item = self._card.items[index]
+        cid = _safe_cid(item.cid)
+        oid = _safe_cid(item.oid)
+        if not cid or not oid or cid == self.cid or '0' in (cid, oid):
+            return False
+        aid = _safe_cid(item.aid) or (oid if self.playurl_type == 1 else self.aid)
+        params = dict(cid=cid, oid=oid, aid=aid, qn=self.desire_qn,
+                      playurl_type=self.playurl_type, access_key=self.access_key)
+        self._media_loaded = False
+        self._awaiting_play = False
+        self._set_play_state(constants.PLAY_STATE_LOADING)
+        # 取流不能阻塞 MPV 的 IPC 线程。停止、重投或断开会使旧任务失效。
+        self._next_thread = threading.Thread(target=self._resolve_next, args=(index, params),
+                                             name="nva-next", daemon=True)
+        self._next_thread.start()
+        return True
+
+    def _resolve_next(self, index, params):
+        try:
+            result = self.client.play_url(**params)
+        except Exception as exc:
+            logger.warning("NVA 下一集加载失败: %s", type(exc).__name__)
+            result = None
+
+        with self.protocol.playback_lock:
+            if self._next_thread is not threading.current_thread():
+                return
+            self._next_thread = None
+            if (not self.running or self.manager.active_session is not self
+                    or self.protocol.get_state_url() != self._stream_url):
+                return
+            if not result or not result.url:
+                self._set_play_state(constants.PLAY_STATE_STOPPED)
+                return
+            self._episode_index = index
+            self.oid, self.cid, self.aid = params['oid'], params['cid'], params['aid']
+            self.epid = self.oid if self.playurl_type == 2 else "0"
+            self._apply_card_title()
+            self._awaiting_play = True
+            self._play_result(result, 0)
+
     def _render(self, url: str, start: int = 0) -> None:
         """交给播放器：先设头与标题，再 loadfile，最后解除上一轮的暂停。"""
         self.renderer.set_media_http_headers(BILI_HTTP_HEADERS)
         self.renderer.set_media_title(self.title or "HanCast")
+        self._stream_url = url
         self.protocol.set_state_url(url)
-        self.renderer.set_media_url(url, start=start)
+        if self.renderer.set_media_url(url, start=start) is False:
+            self._pending_audio = None
+            self._reset_danmaku()
+            self.protocol.set_state_transport_error()
+            return
         self.renderer.set_media_resume()
         logger.info("NVA 已下发播放，等待播放器上报时长")
 
@@ -570,11 +658,15 @@ class NvaSession:
         elif state == "PAUSED_PLAYBACK":
             self._set_play_state(constants.PLAY_STATE_PAUSED)
         elif state == "STOPPED":
+            if self._next_thread is not None:
+                return
             self._media_loaded = False
             self._awaiting_play = False
             self._set_play_state(constants.PLAY_STATE_STOPPED)
         elif state == "NO_MEDIA_PRESENT":
-            # 播放到结尾：先报结束再报停止，电视端据此收尾
+            if self._next_thread is not None or self._start_next():
+                return
+            # 没有可播放的后续分集，通知手机正常收尾。
             self._media_loaded = False
             self._awaiting_play = False
             self._set_play_state(constants.PLAY_STATE_ENDED)

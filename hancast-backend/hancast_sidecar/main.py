@@ -27,15 +27,6 @@ except ImportError:
     from hancast_sidecar.commands import CommandHandler
     from hancast_sidecar.utils.logger import setup_logger, get_logger
 
-# Windows 下强制 stdin/stdout/stderr 使用 UTF-8 编码
-if sys.platform == 'win32':
-    import io
-    sys.stdin = io.TextIOWrapper(sys.stdin.buffer, encoding='utf-8', errors='replace')
-    sys.stdout = io.TextIOWrapper(sys.stdout.buffer, encoding='utf-8', errors='replace')
-    sys.stderr = io.TextIOWrapper(sys.stderr.buffer, encoding='utf-8', errors='replace')
-
-# 初始化根 logger（控制台 + 文件输出）
-setup_logger("hancast", level=logging.INFO)
 logger = get_logger("hancast.sidecar")
 
 
@@ -76,6 +67,12 @@ def _launch_main_if_standalone():
 
 def main():
     """Sidecar 主循环"""
+    # 导入模块时不接管宿主的标准流，重用现有包装器以免关闭底层管道。
+    if sys.platform == 'win32':
+        for stream in (sys.stdin, sys.stdout, sys.stderr):
+            if hasattr(stream, 'reconfigure'):
+                stream.reconfigure(encoding='utf-8', errors='replace')
+    setup_logger("hancast", level=logging.INFO)
     # 检测是否独立运行，如果是则启动主程序并退出
     _launch_main_if_standalone()
 

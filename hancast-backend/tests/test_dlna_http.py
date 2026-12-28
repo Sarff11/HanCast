@@ -13,6 +13,9 @@ from hancast_sidecar.protocol.server import DLNAHandler
 @pytest.fixture
 def handler():
     handler = DLNAHandler.__new__(DLNAHandler)
+    # 内存处理器不应继承其他用例启动过的服务器和设备配置。
+    handler.command_handler = None
+    handler.nva_service = None
     handler.path = '/'
     handler.wfile = BytesIO()
     handler.send_response = Mock()

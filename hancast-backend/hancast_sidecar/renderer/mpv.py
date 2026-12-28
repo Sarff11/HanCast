@@ -335,9 +335,10 @@ def _start_option(start) -> str:
 class MPVRenderer(Renderer):
     """MPV 渲染器实现"""
 
-    def __init__(self, path="mpv"):
+    def __init__(self, path="mpv", *, isolated=False):
         super().__init__()
-        mpv_rand = random.randint(0, 9999)
+        self._isolated = isolated
+        mpv_rand = 'trial_' + str(random.getrandbits(64)) if isolated else random.randint(0, 9999)
         if os.name == 'nt':
             self.mpv_sock = f"\\\\.\\pipe\\hancast_mpvsocket{mpv_rand}"
         else:
@@ -386,6 +387,7 @@ class MPVRenderer(Renderer):
     # ── 媒体控制 ──
 
     def set_media_stop(self):
+        self._replacing_file = False
         with self._recast_lock:
             self._clear_recast_source()
         self.send_command(['stop'])
@@ -451,8 +453,12 @@ class MPVRenderer(Renderer):
             command.extend(['-1', start_option])
         with self._recast_lock:
             self._clear_recast_source()
-            if self.send_command(command) and recast_source:
+            if not self.send_command(command):
+                self._replacing_file = False
+                return False
+            if recast_source:
                 self._recast_url = url
+        return True
 
     def _clear_recast_source(self):
         self._recast_url = None
@@ -661,7 +667,6 @@ class MPVRenderer(Renderer):
                 self.playing = False
                 if self._replacing_file:
                     logger.debug("end-file during file replacement, skip set_state_stop")
-                    self._replacing_file = False
                 elif 'reason' not in res:
                     self.set_state_stop()
                 elif res['reason'] == 'error':
@@ -678,6 +683,9 @@ class MPVRenderer(Renderer):
             elif res['event'] == 'seek':
                 pass
             elif res['event'] == 'idle':
+                if self._replacing_file:
+                    logger.debug('Ignoring idle while loading replacement media')
+                    return
                 self.playing = False
                 self.set_state_stop()
                 if os.name == 'nt':
@@ -1079,6 +1087,10 @@ class MPVRenderer(Renderer):
                         f'--config-dir={portable_config}',
                         f'--script-opts=thumbfast-mpv_path={mpv_path}',
                     ]
+
+            if self._isolated:
+                # 独立的接收测试不加载日常播放器脚本，也不写入播放历史。
+                params += ['--no-config', '--load-scripts=no', '--save-position-on-quit=no']
 
             # set darwin only options
             if sys.platform == 'darwin':

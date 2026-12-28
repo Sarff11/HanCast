@@ -104,3 +104,10 @@ hancast-backend/mpv_diag.txt
 
 # 素材
 推广素材/
+
+# 本机的投屏客户端配置和测试日志
+/hancast-backend/mpv_scripts/hancast_xsz/phone-ip.txt
+/hancast-backend/mpv_scripts/hancast_xsz/hold-speed.txt
+/hancast-backend/mpv_scripts/hancast_xsz/skips.json
+/hancast-backend/mpv_scripts/hancast_xsz/use-phone-controls
+/hancast-backend/dlna_trial.log

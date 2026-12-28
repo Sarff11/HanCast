@@ -1,0 +1,3 @@
+[submodule "android-episodes"]
+	path = android-episodes
+	url = https://github.com/Sarff11/HanCast-Xiaoshizi.git
