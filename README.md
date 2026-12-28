@@ -21,6 +21,8 @@
 
 这是 [HanCast 上游项目](https://github.com/lanzeweie/HanCast) 的功能分支 `feature/wireless-episodes-player`。手机投给电脑时可以用播放器选集、跳过片头片尾和临时加速。电脑投给电视时，可以按队列播放多个本地文件或分 P 视频。
 
+**下载 v0.3 测试版**　[Android 模块 APK](https://github.com/Sarff11/HanCast-Xiaoshizi/releases/download/v0.3/HanCast-Xiaoshizi-v0.3.apk) · [Windows 播放器插件 ZIP](https://github.com/Sarff11/HanCast-Xiaoshizi/releases/download/v0.3/HanCast-Player-Plugin-v0.3.zip) · [发布说明和校验值](https://github.com/Sarff11/HanCast-Xiaoshizi/releases/tag/v0.3)
+
 [安装 Windows 插件](#player-install) · [可选手机模块](https://github.com/Sarff11/HanCast-Xiaoshizi) · [快捷键与排错](#controls) · [播放队列使用说明](docs/播放队列使用说明.md)
 
 | 你想做什么 | 需要安装什么 |
@@ -42,7 +44,7 @@
 
 ## 安装 Windows 播放器插件
 
-已安装带 MPV 的 Windows 版 HanCast，可以直接加装插件，无需编译完整应用。上游安装包和本分支源码是两份不同的下载。
+已安装带 MPV 的 Windows 版 HanCast，可以直接加装插件，无需编译完整应用。下方的插件 ZIP 需要配合 HanCast 使用。
 
 ### 第一步，找到播放器目录
 
@@ -52,8 +54,8 @@
 
 ### 第二步，复制插件
 
-1. [下载本功能分支 ZIP](https://github.com/Sarff11/HanCast/archive/refs/heads/feature/wireless-episodes-player.zip)，完整解压。也可以在这个分支页面选 **Code → Download ZIP**。
-2. 进入解压目录里的 [`hancast-backend/mpv_scripts`](hancast-backend/mpv_scripts)，将整个 **`hancast_xsz` 文件夹**复制到上一步的 `scripts` 下。升级前先把旧文件夹备份到 `scripts` 之外。
+1. [下载 Windows 播放器插件 ZIP](https://github.com/Sarff11/HanCast-Xiaoshizi/releases/download/v0.3/HanCast-Player-Plugin-v0.3.zip) 并完整解压。日常安装只需这个小包。使用分支源码时，插件位于 [`hancast-backend/mpv_scripts`](hancast-backend/mpv_scripts)。
+2. 把解压后的整个 **`hancast_xsz` 文件夹**复制到上一步的 `scripts` 下。升级前先把旧文件夹备份到 `scripts` 之外。
 3. 对照下面的结构检查位置。确认没有多套一层 `hancast_xsz`，不要把整个项目放进 `scripts`。
 
 ```text
@@ -68,20 +70,19 @@ mpv/
             ├── panel_speed.lua
             ├── queue.lua
             ├── remote.lua
-            ├── controller.py
-            └── bridge.py
+            └── controller.py
 ```
 
 ### 第三步，验证是否生效
 
 重新打开 HanCast。从手机投送片名带「第 02 集」这类数字集号的电视剧。鼠标移到视频底部，点击 **选集**，或者直接按 **F7**。看到剧集网格和「播放设置」即可。普通单片按 F7 会进入长按倍速设置。
 
-**只需普通 DLNA 的用户到这里就完成了。** 插件默认不使用 ADB。保留的 `bridge.py` 仅供旧版测试模式使用，日常播放不需要开启它。
+**只需普通 DLNA 的用户到这里就完成了。** 插件默认不使用 ADB。源码中的 `bridge.py` 仅供旧版测试模式使用，发布的插件 ZIP 不包含它。
 
 ### 可选，连接小柿子手机模块
 
 1. 在电脑为当前用户安装 Python 3.11。插件默认寻找 `%LOCALAPPDATA%\Programs\Python\Python311\python.exe`。可在资源管理器中打开 `%LOCALAPPDATA%\Programs\Python\Python311`，检查文件夹里是否有 `python.exe`。只需 Python 标准库。
-2. 手机需要 Android 14 或以上版本及支持传统模块的 LSPosed。[查看手机模块的构建、安装和配对步骤](https://github.com/Sarff11/HanCast-Xiaoshizi#build-apk)。手机端 APK 需要从独立仓库构建，主项目 ZIP 中不含 APK。
+2. 手机需要 Android 14 或以上版本及支持传统模块的 LSPosed。[下载手机模块 APK](https://github.com/Sarff11/HanCast-Xiaoshizi/releases/download/v0.3/HanCast-Xiaoshizi-v0.3.apk)，按[安装与配对说明](https://github.com/Sarff11/HanCast-Xiaoshizi#pairing)启用模块，作用域只勾选小柿子。
 3. 在电脑运行 `ipconfig`，找到当前网络的 IPv4 地址。手机桌面打开「HanCast 选集 → 打开连接设置」，填入**电脑地址**，点「允许并记住」，同时记下弹窗中的**手机地址**。
 4. 在小柿子投一集，保持投屏页在前台。电脑点「选集 → 播放设置 → 手机选集」，输入**手机地址**并回车。几秒后检查是否出现「共 N 集」和「手机已连接」。
 5. 地址没有变化时，以后直接投一集即可。日常使用不需要 USB 数据线、无线调试或系统无障碍服务。
