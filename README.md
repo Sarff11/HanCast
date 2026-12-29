@@ -236,7 +236,7 @@ HanCast/
 
 ## 贡献者
 
-- [OpenAI Codex](https://openai.com/codex/) 核对了[版本同步脚本](scripts/sync-version.cjs)，补充了多端版本号同步说明。
+- [OpenAI Codex](https://github.com/codex) 核对了[版本同步脚本](scripts/sync-version.cjs)，补充了多端版本号同步说明。
 
 ## 许可证
 
