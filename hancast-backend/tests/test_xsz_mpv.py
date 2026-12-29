@@ -332,7 +332,9 @@ def test_episode_flyout(player):
 
     wait_until(lambda: (prop('user-data/hancast-xsz') or {}).get('phone_count') == 7, 8)
     dim = prop('osd-dimensions')
-    x, y = dim['w'] - 72, round(dim['h'] * 0.864)
+    # 默认 ModernZ 底栏与播放键同行。原来的标题行不再响应选集点击。
+    unit = dim['h'] / 720
+    x, y = round(dim['w'] - 374 * unit), round(dim['h'] - 32 * unit)
     # 鼠标唤出控制栏时，坐标事件可以早于控制栏显示。
     command('mouse', x, y)
     time.sleep(0.15)
@@ -341,6 +343,7 @@ def test_episode_flyout(player):
     command('mouse', x, y, 0, 'single')
     wait_until(lambda: ui().get('page') == 'episodes')
     assert ui()['current'] == 2
+    assert prop('pause') is True
     for page in ('closed', 'episodes'):
         command('mouse', x, y, 0, 'single')
         wait_until(lambda: ui().get('page') == page)
@@ -361,9 +364,13 @@ def test_episode_flyout(player):
     wait_until(lambda: prop('speed') == 3)
     command('keyup', 'LEFT')
     wait_until(lambda: prop('speed') == 1)
+    command('mouse', dim['w'] - 72, round(dim['h'] * 0.864))
+    wait_until(lambda: ui().get('hover') == 'quick')
     press('F7')
+    pos = prop('time-pos')
     press('RIGHT')
     press('RIGHT')
+    assert prop('time-pos') == pos
     press('ENTER')
     wait_until(lambda: (script/'remote-calls').read_text().splitlines() == ['0', '4'])
     assert ui()['page'] == 'closed'
@@ -439,15 +446,37 @@ def test_hold_arrows_restore_speed(player):
     command('seek', 35, 'absolute+exact')
     wait_until(lambda: prop('time-pos') == 35)
     command('set_property', 'speed', 1.25)
+    for key, pos in [('LEFT', 40), ('RIGHT', 35)]:
+        command('keypress', key)
+        wait_until(lambda: prop('time-pos') == pos)
+        at(1.25)
+
+    for key, pos in [('LEFT', 40), ('RIGHT', 35)]:
+        command('keydown', key)
+        time.sleep(0.10)
+        assert prop('speed') == 1.25
+        command('keyup', key)
+        wait_until(lambda: prop('time-pos') == pos)
+        at(1.25)
+
     for key in ('LEFT', 'RIGHT'):
         command('keydown', key)
+        time.sleep(0.12)
+        assert prop('speed') == 1.25
         at(2)
         command('keyup', key)
         at(1.25)
-        command('keypress', key)
-        time.sleep(0.18)
+        time.sleep(0.12)
         assert prop('time-pos') == 35
-        at(1.25)
+
+    # 按键还在等待长按时切集，松键不得误跳新视频。
+    command('keydown', 'LEFT')
+    time.sleep(0.05)
+    command('loadfile', video)
+    wait_until(lambda: prop('time-pos') == 0)
+    command('keyup', 'LEFT')
+    time.sleep(0.4)
+    assert prop('time-pos') == 0 and prop('speed') == 1.25
     command('set_property', 'pause', False)
     command('keydown', 'RIGHT')
     at(2)

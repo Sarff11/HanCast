@@ -21,8 +21,6 @@ local paths={
     next="m 0 0 l 11 7 0 14 m 12 0 l 14 0 14 14 12 14",
     prev="m 0 0 l 2 0 2 14 0 14 m 14 0 l 3 7 14 14",
     fast="m 0 0 l 8 6 0 12 m 9 0 l 17 6 9 12",
-    up="m 0 6 l 6 0 12 6 10 7 6 3 2 7",
-    down="m 0 1 l 2 0 6 4 10 0 12 1 6 7",
 }
 local function contains(id,x,y)
     local b=buttons[id]
@@ -62,18 +60,34 @@ local function bars(d,x,y,c)
     for i,h in ipairs({8,15,11}) do d.rect(x+(i-1)*5,y-h/2,3,h,1,c) end
 end
 
+-- ModernZ 默认布局的标题行 30+29，播放控制行 64。用实际边距换算缩放，
+-- 让按钮和命中区都与播放键同高。右侧为投屏时才出现的下载键预留位置。
+local function picker(d,W,H,u)
+    local width=W/u
+    local y=H-32*u
+    local wide=width>=1150
+    local x=wide and math.max(W/2+195*u,W-374*u) or W/2+162*u
+    if width<550 then x=37*u end -- 竖屏时原生列表键已隐藏
+    local w,h=(wide and 94 or 48)*u,44*u
+    local active=add("picker",x-w/2,y-h/2,w,h,"toggle",false)
+    local c=(ui.open or active) and gold or white
+    if wide then
+        for i=0,3 do
+            d.rect(x+(-33+i%2*10)*u,y+(-9+math.floor(i/2)*10)*u,8*u,8*u,2*u,c)
+        end
+    end
+    d.text(x+(wide and 13*u or 0),y,(wide and 22 or 20)*u,"选集",c,true,5)
+end
+
 local function bar(d,m,W,H,bottom)
     if not m.current or bottom<=0 then return end
+    local u=bottom/(30+29+64)
+    picker(d,W,H,u)
     local y=math.floor(H-bottom*0.79)
+    -- 竖屏时 ModernZ 会把播放时间移到标题行右端，不能被片头按钮遮住。
     local r=W-22
-    local active=add("picker",r-106,y-19,106,38,"toggle",false)
-    local c=ui.open and gold or (active and gold or white)
-    d.rect(r-106,y-19,106,38,19,active and "402D22" or "0F1219",25)
-    for i=0,3 do d.rect(r-90+i%2*8,y-7+math.floor(i/2)*8,6,6,1,c) end
-    d.text(r-52,y,18,"选集",c,true,5)
-    d.path(r-26,y-3,c,ui.open and paths.down or paths.up)
-    r=r-116
-    if m.quick and W>=590 and not ui.open then
+    if W/u<850 then r=r-158*u end
+    if m.quick and r>=420 and not ui.open then
         local over=add("quick",r-121,y-19,121,38,m.quick,false)
         d.rect(r-121,y-19,121,38,19,over and "402D22" or "0F1219",25)
         d.text(r-105,y,17,m.quick=="skip" and "跳过片头" or "跳过片尾",over and gold or white,true)
@@ -186,9 +200,13 @@ local function choices(d,m,x,y,w)
     local over=add("return",x-6,y-16,w-34,32,m.current and "settings" or "close",false)
     d.path(x,y-7,over and gold or white,paths.left)
     d.text(x+21,y,20,label,white,true)
-    local hint=accel and "按住 ← 或 → 加速，松开恢复原速" or
+    local hint=accel and "点按 ← 快进 5 秒，→ 后退 5 秒" or
         (page=="intro" and "按本剧保存，从头播放时生效" or "按剩余时长切到下一集，需开启自动连播")
     d.text(x,y+34,16,hint,muted)
+    if accel then
+        d.text(x,y+58,16,"长按左键或右键加速，松开恢复原速",muted)
+        y=y+24
+    end
     local values=accel and rate.choices or {0,30,60,90,120,150,180}
     local selectedValue=accel and rate.rate or m[page]
     local cell=(w-24)/4
@@ -236,7 +254,7 @@ local function drawer(d,m,W,H)
     else first=math.floor((first-1)/slots)*slots+1 end
     -- 最后一页也紧贴实际行数，不留成排空位。
     local visible=math.max(1,math.ceil(math.min(slots,#list-first+1)/cols))
-    local h=page=="episodes" and 227+49*visible or page=="settings" and 365 or page=="speed" and 218 or 280
+    local h=page=="episodes" and 227+49*visible or page=="settings" and 365 or page=="speed" and 242 or 280
     local x,y=W-w-18,bottom-h
     d.rect(x-3,y+3,w+6,h+5,21,"050709",193)
     d.rect(x-1,y-1,w+2,h+2,19,"464953",18)
