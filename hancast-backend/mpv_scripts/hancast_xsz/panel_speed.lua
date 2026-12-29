@@ -1,4 +1,4 @@
--- 点按左键后退、右键快进。长按左键倒放、右键正向加速。
+-- 点按左键后退、右键快进。长按左键倍速快退、右键倍速快进。
 local mp = require "mp"
 local utils = require "mp.utils"
 local file = utils.join_path(mp.get_script_directory(), "hold-speed.txt")
