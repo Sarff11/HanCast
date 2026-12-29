@@ -1,12 +1,13 @@
--- 点按左键快进、右键后退。长按任一方向键临时加速，不附带跳转。
+-- 点按左键后退、右键快进。长按左键倒放、右键正向加速。
 local mp = require "mp"
 local utils = require "mp.utils"
 local file = utils.join_path(mp.get_script_directory(), "hold-speed.txt")
 local speed = {choices={1.25, 1.5, 1.75, 2, 2.5, 3, 4}, rate=2}
-local down, original, applied, notify = {}, nil, nil, nil
-local seekBy = {LEFT=5, RIGHT=-5}
+local down, notify = {}, nil
+local seekBy = {LEFT=-5, RIGHT=5}
 local holdDelay = 0.30
 local timer, tapDeadline
+local holdInterval = 0.12
 
 local function supported(value)
     for _, n in ipairs(speed.choices) do if value == n then return true end end
@@ -33,27 +34,29 @@ function speed.release()
     down = {}
     tapDeadline = nil
     if timer then timer:kill(); timer = nil end
-    if not original then return end
-    local current = mp.get_property_number("speed",1)
-    if math.abs(current - applied) < 0.0001 then
-        mp.set_property_number("speed",original)
-    end
-    original, applied, speed.active = nil,nil,nil
+    speed.active, speed.direction = nil,nil
     notify()
 end
 
-local function seek(key)
+local function seek(key, multiplier)
     if mp.get_property_native("idle-active") then return end
-    mp.commandv("seek", seekBy[key], "relative+exact")
+    mp.commandv("seek", seekBy[key] * (multiplier or 1), "relative+exact")
 end
 
-local function accelerate()
+local function accelerate(key)
     timer, tapDeadline = nil, nil
-    if not next(down) or mp.get_property_native("idle-active") then return end
-    original = mp.get_property_number("speed",1)
-    applied = math.max(original, speed.rate)
-    mp.set_property_number("speed",applied)
-    speed.active = applied
+    if not down[key] or mp.get_property_native("idle-active") then return end
+    -- MPV 不支持负数 speed。长按改为按倍率重复跳转，左键向后、右键向前，
+    -- 松开立即停止，行为和常见播放器的临时快退/快进一致。
+    speed.active, speed.direction = speed.rate, key
+    seek(key, speed.rate)
+    timer = mp.add_periodic_timer(holdInterval, function()
+        if down[key] and not mp.get_property_native("idle-active") then
+            seek(key, speed.rate)
+        else
+            speed.release()
+        end
+    end)
     notify()
 end
 
@@ -86,7 +89,7 @@ function speed.bind(navigate, changed)
         end
         down[key] = true
         tapDeadline = mp.get_time() + holdDelay
-        timer = mp.add_timeout(holdDelay, accelerate)
+        timer = mp.add_timeout(holdDelay, function() accelerate(key) end)
     end
     for _, key in ipairs({"LEFT","RIGHT"}) do
         mp.add_forced_key_binding(key, "hold-"..key, function(e) handle(key,e) end,

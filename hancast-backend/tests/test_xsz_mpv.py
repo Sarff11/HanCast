@@ -361,7 +361,8 @@ def test_episode_flyout(player):
     press('ESC')
     assert ui()['page'] == 'closed'
     command('keydown', 'LEFT')
-    wait_until(lambda: prop('speed') == 3)
+    time.sleep(0.45)
+    assert prop('speed') == 1
     command('keyup', 'LEFT')
     wait_until(lambda: prop('speed') == 1)
     command('mouse', dim['w'] - 72, round(dim['h'] * 0.864))
@@ -422,7 +423,8 @@ def test_flyout_delayed_list_and_disconnect(player):
     wait_until(lambda: ui().get('visible') == [32])
     key('ESC')
     command('keydown', 'RIGHT')
-    wait_until(lambda: prop('speed') == 2.5)
+    time.sleep(0.45)
+    assert prop('speed') == 1
     command('keyup', 'RIGHT')
     wait_until(lambda: prop('speed') == 1)
     command('set_property', 'title', '普通影片')
@@ -439,35 +441,29 @@ def test_hold_arrows_restore_speed(player):
     def prop(key):
         return command('get_property', key)
 
-    def at(speed):
-        wait_until(lambda: abs((prop('speed') or 0) - speed) < 0.001)
-
     wait_until(lambda: (prop('user-data/hancast-xsz') or {}).get('episode') == 2)
     command('seek', 35, 'absolute+exact')
     wait_until(lambda: prop('time-pos') == 35)
     command('set_property', 'speed', 1.25)
-    for key, pos in [('LEFT', 40), ('RIGHT', 35)]:
+
+    for key, expected in [('LEFT', 30), ('RIGHT', 35)]:
         command('keypress', key)
-        wait_until(lambda: prop('time-pos') == pos)
-        at(1.25)
-
-    for key, pos in [('LEFT', 40), ('RIGHT', 35)]:
-        command('keydown', key)
-        time.sleep(0.10)
+        wait_until(lambda: prop('time-pos') == expected)
         assert prop('speed') == 1.25
-        command('keyup', key)
-        wait_until(lambda: prop('time-pos') == pos)
-        at(1.25)
 
-    for key in ('LEFT', 'RIGHT'):
+    command('seek', 35, 'absolute+exact')
+    wait_until(lambda: prop('time-pos') == 35)
+    for key, backwards in [('LEFT', True), ('RIGHT', False)]:
         command('keydown', key)
-        time.sleep(0.12)
+        time.sleep(0.48)
+        position = prop('time-pos')
         assert prop('speed') == 1.25
-        at(2)
+        assert (position < 35) if backwards else (position > 35)
         command('keyup', key)
-        at(1.25)
-        time.sleep(0.12)
-        assert prop('time-pos') == 35
+        time.sleep(0.15)
+        assert prop('speed') == 1.25
+        command('seek', 35, 'absolute+exact')
+        wait_until(lambda: prop('time-pos') == 35)
 
     # 按键还在等待长按时切集，松键不得误跳新视频。
     command('keydown', 'LEFT')
@@ -479,15 +475,15 @@ def test_hold_arrows_restore_speed(player):
     assert prop('time-pos') == 0 and prop('speed') == 1.25
     command('set_property', 'pause', False)
     command('keydown', 'RIGHT')
-    at(2)
+    time.sleep(0.35)
+    assert prop('speed') == 1.25
     command('set_property', 'pause', True)
-    at(1.25)
     command('keyup', 'RIGHT')
-    at(1.25)
+    assert prop('speed') == 1.25
     command('keydown', 'LEFT')
-    at(2)
+    time.sleep(0.35)
+    assert prop('speed') == 1.25
     command('loadfile', video)
     wait_until(lambda: prop('time-pos') == 0)
-    at(1.25)
     command('keyup', 'LEFT')
-    at(1.25)
+    assert prop('speed') == 1.25

@@ -200,11 +200,11 @@ local function choices(d,m,x,y,w)
     local over=add("return",x-6,y-16,w-34,32,m.current and "settings" or "close",false)
     d.path(x,y-7,over and gold or white,paths.left)
     d.text(x+21,y,20,label,white,true)
-    local hint=accel and "点按 ← 快进 5 秒，→ 后退 5 秒" or
+    local hint=accel and "点按 ← 后退 5 秒，→ 快进 5 秒" or
         (page=="intro" and "按本剧保存，从头播放时生效" or "按剩余时长切到下一集，需开启自动连播")
     d.text(x,y+34,16,hint,muted)
     if accel then
-        d.text(x,y+58,16,"长按左键或右键加速，松开恢复原速",muted)
+        d.text(x,y+58,16,"长按 ← 倍速快退，长按 → 倍速快进，松开停止",muted)
         y=y+24
     end
     local values=accel and rate.choices or {0,30,60,90,120,150,180}
@@ -302,7 +302,8 @@ redraw=function()
         local bx=W/2-78
         d.rect(bx,36,156,42,21,"11141B",21)
         d.path(bx+18,51,gold,paths.fast)
-        d.text(bx+90,57,18,rate.active.."×  倍速播放",white,true,5)
+        local label=rate.direction=="LEFT" and "倍速快退" or "倍速快进"
+        d.text(bx+90,57,18,rate.active.."×  "..label,white,true,5)
     end
     -- 控制栏可能晚于 mouse-pos 显示。更新点击范围后，立即检查静止的指针。
     if not ui.open then

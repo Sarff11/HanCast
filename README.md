@@ -21,7 +21,7 @@
 
 这是 [HanCast 上游项目](https://github.com/lanzeweie/HanCast) 的功能分支 `feature/wireless-episodes-player`。手机投给电脑时可以用播放器选集、跳过片头片尾和临时加速。电脑投给电视时，可以按队列播放多个本地文件或分 P 视频。
 
-**下载 v0.3.1 测试版**　[Windows 播放器插件 ZIP](https://github.com/Sarff11/HanCast-Xiaoshizi/releases/download/v0.3.1/HanCast-Player-Plugin-v0.3.1.zip) · [可选 Android 模块 v0.3](https://github.com/Sarff11/HanCast-Xiaoshizi/releases/download/v0.3.1/HanCast-Xiaoshizi-v0.3.apk) · [发布说明和校验值](https://github.com/Sarff11/HanCast-Xiaoshizi/releases/tag/v0.3.1)
+**下载 v0.3.2 测试版**　[Windows 播放器插件 ZIP](https://github.com/Sarff11/HanCast-Xiaoshizi/releases/download/v0.3.2/HanCast-Player-Plugin-v0.3.2.zip) · [可选 Android 模块 v0.3](https://github.com/Sarff11/HanCast-Xiaoshizi/releases/download/v0.3.2/HanCast-Xiaoshizi-v0.3.apk) · [发布说明和校验值](https://github.com/Sarff11/HanCast-Xiaoshizi/releases/tag/v0.3.2)
 
 [安装 Windows 插件](#player-install) · [可选手机模块](https://github.com/Sarff11/HanCast-Xiaoshizi) · [快捷键与排错](#controls) · [播放队列使用说明](docs/播放队列使用说明.md)
 
@@ -95,15 +95,15 @@ mpv/
 
 ## 快捷键与常见问题
 
-以下操作适用于电脑插件 v0.3.1。已安装 v0.3 的用户只需更新电脑插件，手机模块保持原样。
+以下操作适用于电脑插件 v0.3.2。已安装 v0.3 或 v0.3.1 的用户只需更新电脑插件，手机模块保持原样。
 
 | 操作 | 方法 |
 | --- | --- |
 | 打开选集 | 点「选集」或按 **F7**，用方向键或输入集号定位，Enter 确认。滚轮或 Page Up / Page Down 翻页 |
 | 开关自动连播 | 「选集 → 自动连播」或 **F8**，默认开启 |
 | 上一集 / 下一集 | **Shift + F7** / **Shift + F8** |
-| 点按方向键 | **← 快进 5 秒**，**→ 后退 5 秒**。选集菜单打开时用于移动焦点 |
-| 临时加速 | 播放时按住 **←** 或 **→** 满 0.3 秒，默认加速到 2 倍。松开恢复按下前的速度，不再跳转 |
+| 点按方向键 | **← 后退 5 秒**，**→ 快进 5 秒**。选集菜单打开时用于移动焦点 |
+| 临时快退 / 快进 | 播放时按住 **←** 满 0.3 秒按倍率重复后退，按住 **→** 满 0.3 秒按倍率重复前进。松开立即停止 |
 | 调整长按倍率 | 「选集 → 播放设置 → 长按倍速」，可选 1.25～4 倍。日常播放速度仍可通过控制条调整 |
 | 跳过片头片尾 | 点底部的跳过按钮，或在「播放设置」里按剧名保存时长。片尾填写距结束的秒数，自动跳片尾需开启自动连播 |
 | 收起或返回 | 按 **Esc** 返回，点右上角的 × 关闭。菜单打开时方向键用于选项导航 |
