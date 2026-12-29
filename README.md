@@ -134,6 +134,8 @@ uv run python -m hancast_sidecar.main
 
 ### 生产构建
 
+手动修改根目录 `package.json` 的版本号后，在项目根目录运行 `npm run version:sync`，将版本号同步至 Tauri、Rust 和 Python 后端。
+
 Windows 发布包由 `打包资源/windows-build.ps1` 一次产出：Nuitka 编译 Sidecar → Tauri 编译 exe → 汇总绿色包 → Inno Setup 安装包 → 可选 MSIX。
 
 ```powershell
@@ -231,6 +233,10 @@ HanCast/
 | [前端 API 接口](docs/Macast-Frontend-API.md) | 20 个 invoke 命令速查 |
 
 ---
+
+## 贡献者
+
+- [OpenAI Codex](https://openai.com/codex/) 核对了[版本同步脚本](scripts/sync-version.cjs)，补充了多端版本号同步说明。
 
 ## 许可证
 
