@@ -411,6 +411,38 @@ async fn set_mute(
     Ok(())
 }
 
+// ── Xiaoshizi episode controls ──
+
+#[tauri::command]
+async fn xsz_get_queue(sidecar: State<'_, SidecarManager>) -> Result<serde_json::Value, String> {
+    sidecar.send_command("xsz_get_queue", serde_json::json!({})).await
+}
+
+#[tauri::command]
+async fn xsz_refresh(sidecar: State<'_, SidecarManager>) -> Result<serde_json::Value, String> {
+    sidecar.send_command("xsz_refresh", serde_json::json!({})).await
+}
+
+#[tauri::command]
+async fn xsz_select_episode(
+    sidecar: State<'_, SidecarManager>,
+    episode: u32,
+) -> Result<serde_json::Value, String> {
+    sidecar
+        .send_command("xsz_select_episode", serde_json::json!({"episode": episode}))
+        .await
+}
+
+#[tauri::command]
+async fn xsz_set_auto_play(
+    sidecar: State<'_, SidecarManager>,
+    enabled: bool,
+) -> Result<serde_json::Value, String> {
+    sidecar
+        .send_command("xsz_set_auto_play", serde_json::json!({"enabled": enabled}))
+        .await
+}
+
 // ── Settings ──
 
 #[tauri::command]
@@ -1315,6 +1347,10 @@ pub fn run() {
             get_cast_url,
             set_volume,
             set_mute,
+            xsz_get_queue,
+            xsz_refresh,
+            xsz_select_episode,
+            xsz_set_auto_play,
             get_settings,
             save_settings,
             check_update,

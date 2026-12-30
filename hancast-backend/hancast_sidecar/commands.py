@@ -25,6 +25,7 @@ from .models.session import DeviceCastSession
 from .utils.config import Config, PROTOCOL_NVA
 from .security.guard import DeviceGuard
 from .utils.mpv_manager import MpvManager
+from .xsz import XiaoshiziController
 
 import requests
 
@@ -109,6 +110,11 @@ class CommandHandler:
         # 播放器管理器。默认保留 MPV，设置 player_backend=vlc 后切换到 VLC。
         self.mpv_manager = MpvManager(self.config)
         self.renderer = self._create_renderer()
+        self.xsz = XiaoshiziController(
+            self.config,
+            self._emit_event,
+            enabled=isinstance(self.renderer, VLCRenderer),
+        )
 
         self.media_parser = MediaParser()
         self.media_server = MediaServer()
@@ -175,6 +181,10 @@ class CommandHandler:
             "pause_cast": self._pause_cast,
             "resume_cast": self._resume_cast,
             "seek_cast": self._seek_cast,
+            "xsz_get_queue": self._xsz_get_queue,
+            "xsz_refresh": self._xsz_refresh,
+            "xsz_select_episode": self._xsz_select_episode,
+            "xsz_set_auto_play": self._xsz_set_auto_play,
 
             # 媒体解析
             "parse_media": self._parse_media,
@@ -242,6 +252,7 @@ class CommandHandler:
         except Exception:
             logger.exception("关闭旧播放器失败")
         self.renderer = self._create_renderer()
+        self.xsz.set_enabled(isinstance(self.renderer, VLCRenderer))
         self.protocol.set_renderer(self.renderer)
         self.renderer.set_protocol(self.protocol)
         self.nva_service.renderer = self.renderer
@@ -251,6 +262,7 @@ class CommandHandler:
         """启动 SSDP 和媒体服务器"""
         # 注册 DLNA 状态变化回调 → 推送事件到前端
         self.protocol.set_on_state_change(self._on_protocol_state_change)
+        self.protocol.set_on_eof(self._on_protocol_eof)
 
         # 启动 DLNA 描述服务器
         self.dlna_server.start()
@@ -346,6 +358,8 @@ class CommandHandler:
 
     def _on_protocol_state_change(self, name: str, value) -> None:
         """DLNA 状态变化回调 → 推送事件到前端"""
+        if name == "CurrentTrackTitle":
+            self.xsz.on_title(str(value or ""))
         # 只关心 TransportState 变化
         if name == "TransportState":
             # 映射 DLNA 状态到前端状态
@@ -377,6 +391,22 @@ class CommandHandler:
                 "event": "cast_state_changed",
                 "data": event_data
             }), flush=True)
+
+    def _on_protocol_eof(self) -> None:
+        """媒体自然结束时交给小柿子桥接请求下一集。"""
+        self.xsz.on_eof()
+
+    def _xsz_get_queue(self, params: dict) -> dict:
+        return self.xsz.state()
+
+    def _xsz_refresh(self, params: dict) -> dict:
+        return self.xsz.refresh()
+
+    def _xsz_select_episode(self, params: dict) -> dict:
+        return self.xsz.select(int(params.get("episode", 0)))
+
+    def _xsz_set_auto_play(self, params: dict) -> dict:
+        return self.xsz.set_auto_play(bool(params.get("enabled", True)))
 
     # ── 设备管理 ──
 

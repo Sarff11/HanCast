@@ -111,6 +111,8 @@ class Config:
                 else 'mpv'
             ),
             'vlc_path': self.settings.get('vlc_path'),
+            'xsz_phone_ip': self.settings.get('xsz_phone_ip'),
+            'xsz_auto_play': bool(self.settings.get('xsz_auto_play', True)),
             'version': self.version,
             'media_port': self.media_port,
             'default_device': self.default_device,

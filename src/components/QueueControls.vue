@@ -7,6 +7,15 @@ const { t } = useI18n()
 const castStore = useCastStore()
 const queue = computed(() => castStore.focusedQueue)
 const busy = computed(() => castStore.focusedQueueBusy || castStore.isStopping)
+
+function onAutoPlayChange(event: Event) {
+  castStore.setQueueAutoPlay((event.target as HTMLInputElement).checked)
+}
+
+function onEpisodeChange(event: Event) {
+  const index = Number((event.target as HTMLSelectElement).value)
+  if (Number.isInteger(index)) castStore.playEpisode(index)
+}
 </script>
 
 <template>
@@ -16,8 +25,18 @@ const busy = computed(() => castStore.focusedQueueBusy || castStore.isStopping)
         {{ queue.busy ? t('queue.loading') : t('queue.progress', { current: queue.index + 1, total: queue.items.length }) }}
       </span>
       <label>
-        <input type="checkbox" v-model="queue.autoPlay" :disabled="busy" />
+        <input type="checkbox" :checked="queue.autoPlay" :disabled="busy" @change="onAutoPlayChange" />
         {{ t('queue.autoPlay') }}
+      </label>
+    </div>
+    <div class="queue-controls__row">
+      <label class="queue-controls__select-label">
+        <span>{{ t('queue.select') }}</span>
+        <select :value="queue.index" :disabled="busy" @change="onEpisodeChange">
+          <option v-for="(item, index) in queue.items" :key="item.source" :value="index">
+            {{ index + 1 }}. {{ item.title }}
+          </option>
+        </select>
       </label>
     </div>
     <div class="queue-controls__row">
@@ -47,6 +66,19 @@ const busy = computed(() => castStore.focusedQueueBusy || castStore.isStopping)
   gap: 6px;
 }
 .queue-controls label { cursor: pointer; }
+.queue-controls__select-label { flex: 1; }
+.queue-controls__select-label span { flex: 0 0 auto; }
+.queue-controls select {
+  min-width: 0;
+  flex: 1;
+  border: 1px solid var(--border);
+  border-radius: var(--r-md);
+  background: var(--surface-2, var(--surface));
+  color: var(--text-primary);
+  padding: 6px 8px;
+  font: inherit;
+}
+.queue-controls select:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
 .queue-controls input { accent-color: var(--primary); }
 .queue-controls button {
   flex: 1;

@@ -300,6 +300,42 @@ export async function setMute(muted: boolean, deviceId?: string): Promise<void> 
   await invoke('set_mute', { muted, ...(deviceId ? { deviceId } : {}) })
 }
 
+export interface XszQueueItem {
+  episode: number
+  title: string
+}
+
+export interface XszQueueState {
+  show: string | null
+  current: number
+  total: number
+  items: XszQueueItem[]
+  auto_play: boolean
+  phone_ip: boolean
+  pending?: number | null
+  error?: string
+}
+
+export async function getXszQueue(): Promise<XszQueueState> {
+  const invoke = await initInvoke()
+  return invoke<XszQueueState>('xsz_get_queue')
+}
+
+export async function refreshXszQueue(): Promise<XszQueueState> {
+  const invoke = await initInvoke()
+  return invoke<XszQueueState>('xsz_refresh')
+}
+
+export async function selectXszEpisode(episode: number): Promise<{ selected: boolean; episode?: number; error?: string }> {
+  const invoke = await initInvoke()
+  return invoke<{ selected: boolean; episode?: number; error?: string }>('xsz_select_episode', { episode })
+}
+
+export async function setXszAutoPlay(enabled: boolean): Promise<void> {
+  const invoke = await initInvoke()
+  await invoke('xsz_set_auto_play', { enabled })
+}
+
 // Settings
 export async function getSettings(): Promise<AppSettings> {
   const invoke = await initInvoke()

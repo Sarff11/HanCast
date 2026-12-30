@@ -8,6 +8,7 @@ export interface AppSettings {
   protocol: Protocol
   player_backend?: PlayerBackend
   vlc_path?: string | null
+  xsz_phone_ip?: string | null
   version: string
   media_port: number
   default_device: string | null

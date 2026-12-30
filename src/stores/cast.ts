@@ -15,6 +15,8 @@ import {
   seekCast as apiSeekCast,
   setVolume as apiSetVolume,
   setMute as apiSetMute,
+  selectXszEpisode as apiSelectXszEpisode,
+  setXszAutoPlay as apiSetXszAutoPlay,
   getAutostart,
 } from '@/api/commands'
 
@@ -41,6 +43,7 @@ export const useCastStore = defineStore('cast', () => {
     busy: boolean
     evidence: PlaybackEvidence | null
     error: string | null
+    xsz?: { show: string }
   }
   const queues = ref<Record<string, DeviceQueue>>({})
   const hasQueue = (id: string) => !!queues.value[id]
@@ -56,6 +59,7 @@ export const useCastStore = defineStore('cast', () => {
 
   function advanceOnEnd(id: string, status: string): boolean {
     const queue = queues.value[id]
+    if (queue?.xsz) return false
     if (!queue?.autoPlay || queue.busy || queue.error || queue.index + 1 >= queue.items.length) return false
     if (!hasPlaybackEnded(queue.evidence, status, Date.now())) return false
     queue.evidence = null
@@ -389,6 +393,16 @@ export const useCastStore = defineStore('cast', () => {
     queue.error = null
     queue.evidence = null
     try {
+      if (queue.xsz) {
+        const result = await apiSelectXszEpisode(index + 1)
+        if (!result.selected) {
+          queue.error = 'nextFailed'
+          return
+        }
+        queue.index = index
+        updateSession(id, { status: 'connecting' })
+        return
+      }
       const info = await resolveQueueItem(item)
       if (queues.value[id] !== queue || pending.has(id)) return
       const ok = await startCast(id, info.uri, info, {
@@ -409,6 +423,21 @@ export const useCastStore = defineStore('cast', () => {
 
   function previousEpisode() {
     if (focusedQueue.value) return playEpisode(focusedQueue.value.index - 1)
+  }
+
+  async function setQueueAutoPlay(enabled: boolean, id = focusedDeviceId.value) {
+    if (!id) return
+    const queue = queues.value[id]
+    if (!queue) return
+    queue.autoPlay = enabled
+    if (queue.xsz) {
+      try {
+        await apiSetXszAutoPlay(enabled)
+      } catch (err) {
+        queue.error = 'nextFailed'
+        console.error('Failed to set Xiaoshizi autoplay:', err)
+      }
+    }
   }
 
   /** Check if we should show the autostart prompt (first successful cast) */
@@ -626,6 +655,58 @@ export const useCastStore = defineStore('cast', () => {
       )
 
       unlistenFns.push(
+        await listen<{
+          show: string
+          current: number
+          total: number
+          items: Array<{ episode: number; title: string }>
+          auto_play: boolean
+          pending?: number | null
+          error?: string
+        }>('xsz_queue_changed', (event) => {
+          const payload = event.payload
+          const id = 'xsz-receiver'
+          const items: QueueItem[] = payload.items.map(item => ({
+            kind: 'bilibili',
+            source: `xsz://${encodeURIComponent(payload.show)}/${item.episode}`,
+            title: item.title,
+          }))
+          if (!payload.show || items.length === 0) return
+          const current = Math.max(0, Math.min(items.length - 1, (payload.current || 1) - 1))
+          const existing = sessions.value[id]
+          queues.value[id] = {
+            items,
+            index: current,
+            autoPlay: payload.auto_play,
+            busy: Boolean(payload.pending),
+            evidence: null,
+            error: payload.error || null,
+            xsz: { show: payload.show },
+          }
+          sessions.value = {
+            ...sessions.value,
+            [id]: {
+              ...(existing ?? createSession(id, '小柿子')),
+              status: payload.pending ? 'connecting' : (existing?.status === 'paused' ? 'paused' : 'playing'),
+              device_name: '小柿子',
+              media: {
+                media_type: 'url',
+                uri: existing?.media?.uri ?? '',
+                title: items[current]?.title ?? payload.show,
+                mime_type: 'video/*',
+                file_size: null,
+                duration: null,
+                thumbnail: null,
+              },
+            },
+          }
+          focusedDeviceId.value = id
+          showController.value = true
+          startPolling()
+        })
+      )
+
+      unlistenFns.push(
         await listen<{ device_id?: string; message: string }>('cast_error', (event) => {
           const targetId = event.payload.device_id ?? focusedDeviceId.value
           if (targetId && sessions.value[targetId]) {
@@ -710,6 +791,7 @@ export const useCastStore = defineStore('cast', () => {
     nextEpisode,
     previousEpisode,
     playEpisode,
+    setQueueAutoPlay,
     stopCast,
     pauseCast,
     resumeCast,

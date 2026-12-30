@@ -16,6 +16,7 @@ export const useSettingsStore = defineStore('settings', () => {
     protocol: 'dlna',
     player_backend: 'mpv',
     vlc_path: null,
+    xsz_phone_ip: null,
     version: '2.1.8',
     media_port: 8080,
     default_device: null,

@@ -27,12 +27,14 @@ const protocol = ref<Protocol>('dlna')
 const pendingProtocol = ref<Protocol | null>(null)
 const playerBackend = ref<PlayerBackend>('mpv')
 const pendingPlayerBackend = ref<PlayerBackend | null>(null)
+const xszPhoneIp = ref('')
 
 onMounted(async () => {
   await settingsStore.fetchSettings()
   friendlyName.value = settingsStore.settings.friendly_name
   protocol.value = settingsStore.settings.protocol ?? 'dlna'
   playerBackend.value = settingsStore.settings.player_backend ?? 'mpv'
+  xszPhoneIp.value = settingsStore.settings.xsz_phone_ip ?? ''
 })
 
 function protocolLabel(value: Protocol): string {
@@ -100,6 +102,10 @@ function onThemeChange(mode: ThemeMode) {
 
 async function saveFriendlyName() {
   await settingsStore.saveSettings({ friendly_name: friendlyName.value })
+}
+
+async function saveXszPhoneIp() {
+  await settingsStore.saveSettings({ xsz_phone_ip: xszPhoneIp.value.trim() || null })
 }
 
 function onGuardEnabledChange(e: Event) {
@@ -238,6 +244,22 @@ async function onCheckUpdate() {
               { label: t('settings.playerMpv'), value: 'mpv' },
               { label: t('settings.playerVlc'), value: 'vlc' },
             ]"
+          />
+        </div>
+
+        <div v-if="playerBackend === 'vlc'" class="settings__item settings__item--stacked">
+          <div>
+            <span class="settings__label">{{ t('settings.xszPhoneIp') }}</span>
+            <span class="settings__hint">{{ t('settings.xszPhoneIpHint') }}</span>
+          </div>
+          <input
+            class="settings__input settings__input--small"
+            type="text"
+            inputmode="decimal"
+            autocomplete="off"
+            :placeholder="t('settings.xszPhoneIpPlaceholder')"
+            v-model="xszPhoneIp"
+            @blur="saveXszPhoneIp"
           />
         </div>
 
