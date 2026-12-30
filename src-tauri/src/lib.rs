@@ -209,6 +209,17 @@ fn show_main_window(app: &tauri::AppHandle) {
     }
 }
 
+/// 小柿子投屏到达时显示控制栏。VLC 是独立窗口，需要临时置顶 HanCast，
+/// 否则控制栏可能被视频窗口挡住。
+#[tauri::command]
+fn focus_controller_window(app: tauri::AppHandle) {
+    show_main_window(&app);
+    if let Some(window) = app.get_webview_window("main") {
+        let _ = window.set_always_on_top(true);
+        let _ = window.set_focus();
+    }
+}
+
 // ── Device management ──
 
 #[tauri::command]
@@ -1329,6 +1340,7 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             minimize_window,
             close_window,
+            focus_controller_window,
             get_devices,
             refresh_devices,
             set_default_device,

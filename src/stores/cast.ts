@@ -1,4 +1,4 @@
-import { ref, computed, reactive } from 'vue'
+import { ref, computed, reactive, watch } from 'vue'
 import { defineStore } from 'pinia'
 import type { CastState, CastSession } from '@/types/cast'
 import { createSession } from '@/types/cast'
@@ -172,6 +172,32 @@ export const useCastStore = defineStore('cast', () => {
   function restoreController(deviceId?: string) {
     if (deviceId) focusedDeviceId.value = deviceId
     showController.value = true
+  }
+
+  async function setControllerAlwaysOnTop(enabled: boolean) {
+    if (!window.__TAURI_INTERNALS__) return
+    try {
+      const { getCurrentWindow } = await import('@tauri-apps/api/window')
+      await getCurrentWindow().setAlwaysOnTop(enabled)
+    } catch {
+      // 浏览器预览或旧版运行时没有窗口置顶能力时保持原行为。
+    }
+  }
+
+  watch(showController, enabled => {
+    void setControllerAlwaysOnTop(enabled)
+  })
+
+  // VLC 使用独立窗口播放视频。小柿子队列到达时，把 HanCast 控制栏
+  // 带到前台，避免控制栏被 VLC 窗口挡住。
+  async function focusControllerWindow() {
+    if (!window.__TAURI_INTERNALS__) return
+    try {
+      const { invoke } = await import('@tauri-apps/api/core')
+      await invoke('focus_controller_window')
+    } catch {
+      // 浏览器预览或旧版运行时没有窗口控制能力时保持原行为。
+    }
   }
 
   // ── Fetch state (on mount) ──
@@ -702,6 +728,7 @@ export const useCastStore = defineStore('cast', () => {
           }
           focusedDeviceId.value = id
           showController.value = true
+          void focusControllerWindow()
           startPolling()
         })
       )

@@ -1,4 +1,5 @@
 import unittest
+from xml.sax.saxutils import escape
 from unittest.mock import Mock
 
 from hancast_sidecar.protocol.dlna import DLNAProtocol
@@ -150,6 +151,21 @@ class DlnaNextTest(unittest.TestCase):
         self.assertEqual(self.protocol.get_state_duration(), '00:00:00')
         self.assertEqual(self.protocol.get_state_transport_state(), 'PLAYING')
         self.renderer.set_media_url.assert_called_once_with('http://example.test/2.mp4', recast_source=True)
+
+    def test_title_change_is_forwarded_to_state_listeners(self):
+        titles = []
+        self.protocol.add_state_listener(
+            lambda name, value: titles.append(value) if name == 'CurrentTrackTitle' else None
+        )
+        metadata = (
+            '<DIDL-Lite xmlns="urn:schemas-upnp-org:metadata-1-0/DIDL-Lite/" '
+            'xmlns:dc="http://purl.org/dc/elements/1.1/">'
+            '<item><dc:title>紫色大丽花 第3集</dc:title></item></DIDL-Lite>'
+        )
+        self.protocol.call(soap('SetAVTransportURI', InstanceID='0',
+                                CurrentURI='http://example.test/3.mp4',
+                                CurrentURIMetaData=escape(metadata)), caller_ip='192.168.1.2')
+        self.assertIn('紫色大丽花 第3集', titles)
 
     def test_unknown_duration_does_not_invent_a_final_time(self):
         self.protocol.set_state_position('0:01:58')

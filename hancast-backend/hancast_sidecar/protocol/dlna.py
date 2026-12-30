@@ -31,6 +31,7 @@ SERVICE_STATE_OBSERVED = {
                     'TransportStatus',
                     'CurrentMediaDuration',
                     'CurrentTrackDuration',
+                    'CurrentTrackTitle',
                     'CurrentTrack',
                     'NumberOfTracks'],
     "RenderingControl": ['Volume', 'Mute'],

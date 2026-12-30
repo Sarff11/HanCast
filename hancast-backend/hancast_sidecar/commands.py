@@ -351,6 +351,8 @@ class CommandHandler:
 
     def _emit_event(self, event_name: str, data: dict):
         """推送事件到前端"""
+        if event_name == "xsz_queue_changed":
+            logger.info("XSZ queue event: %s", data)
         print(json.dumps({
             "event": event_name,
             "data": data
