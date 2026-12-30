@@ -7,7 +7,6 @@ HanCast 2.0 的 Python 后端，作为 Tauri 应用的 Sidecar 运行。
 - **SSDP 设备发现**: 自动发现局域网内的 DLNA 设备
 - **DLNA 协议**: 支持 DLNA 渲染器（接收投屏）和控制端（发送投屏）
 - **MPV 渲染器**: 作为 DLNA 渲染器播放接收的媒体
-- **VLC 渲染器**: 可选的 VLC HTTP 控制后端，适合已经安装 VLC 的 Windows 环境
 - **媒体服务**: 提供本地文件的 HTTP 访问
 - **投屏控制**: 播放/暂停/停止/音量/进度控制
 - **B站解析**: 支持 bilibili.com 视频链接解析
@@ -53,33 +52,6 @@ python -m pytest
 ```bash
 python scripts/build_sidecar.py
 ```
-
-### 选择播放器
-
-默认使用 MPV。设置 `HANCAST_PLAYER=vlc`，或在配置文件
-`%APPDATA%\\HanCast\\hancast_setting.json` 中加入以下字段后重启 HanCast：
-
-```json
-{
-  "player_backend": "vlc",
-  "vlc_path": "C:\\Program Files\\VideoLAN\\VLC\\vlc.exe"
-}
-```
-
-VLC 控制接口只绑定本机回环地址，并使用随机密码。HTTP 请求头、动态字幕文件和
-MPV Lua 面板属于 MPV 专有能力，VLC 后端暂不提供。桌面端选集控制仍通过 HanCast
-控制器工作，手机端 MPV Lua 选集面板不会在 VLC 窗口内加载。
-
-### 小柿子选集与自动连播
-
-VLC 后端会识别小柿子投屏标题中的“第 N 集”，通过手机模块的局域网
-`AVTransport` 接口读取总集数，并把完整剧集列表推送到桌面控制器。手动选集和
-播放结束后的下一集请求都走同一接口，因此不需要 ADB 或持续连接数据线。
-
-首次使用需要让手机和电脑处于同一局域网，并在小柿子模块中开启投屏服务。若
-没有自动读到手机地址，可在 `%APPDATA%\\HanCast\\hancast_setting.json` 中加入
-`"xsz_phone_ip": "192.168.10.4"`。手机模块仍必须实际返回下一集的播放地址，
-桌面端不会猜测或伪造媒体 URL。
 
 ## 通信协议
 

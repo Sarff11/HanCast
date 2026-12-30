@@ -7,14 +7,12 @@ import sys
 import json
 import logging
 import threading
-import shutil
 from typing import Any, Dict, Optional
 from .ssdp import SSDPService
 from .protocol.dlna import DLNAProtocol
 from .protocol.nva.service import NVAService
 from .protocol.server import DLNAServer, DLNAHandler
 from .renderer.mpv import MPVRenderer
-from .renderer.vlc import VLCRenderer
 from .media.parser import MediaParser
 from .media.server import MediaServer
 from .media.bili_resolver import BiliResolver
@@ -25,7 +23,6 @@ from .models.session import DeviceCastSession
 from .utils.config import Config, PROTOCOL_NVA
 from .security.guard import DeviceGuard
 from .utils.mpv_manager import MpvManager
-from .xsz import XiaoshiziController
 
 import requests
 
@@ -68,28 +65,6 @@ def find_mpv_path() -> str:
     return "mpv"
 
 
-def find_vlc_path() -> str | None:
-    """查找 VLC 可执行文件路径。"""
-    configured = os.environ.get("VLC_PATH")
-    if configured and os.path.isfile(configured):
-        return os.path.abspath(configured)
-
-    candidates = []
-    for root in (os.environ.get("ProgramFiles"), os.environ.get("ProgramFiles(x86)")):
-        if root:
-            candidates.append(os.path.join(root, "VideoLAN", "VLC", "vlc.exe"))
-    local = os.environ.get("LOCALAPPDATA")
-    if local:
-        candidates.append(os.path.join(local, "Programs", "VideoLAN", "VLC", "vlc.exe"))
-    candidates.extend(["vlc.exe", "vlc"])
-
-    for candidate in candidates:
-        path = shutil.which(candidate) if not os.path.isabs(candidate) else candidate
-        if path and os.path.isfile(path):
-            return os.path.abspath(path)
-    return None
-
-
 class CommandHandler:
     def _get_local_ip(self) -> str:
         """获取本机 IP"""
@@ -107,14 +82,12 @@ class CommandHandler:
         self.config = Config()
         self.protocol = DLNAProtocol()
 
-        # 播放器管理器。默认保留 MPV，设置 player_backend=vlc 后切换到 VLC。
+        # MPV 管理器
         self.mpv_manager = MpvManager(self.config)
-        self.renderer = self._create_renderer()
-        self.xsz = XiaoshiziController(
-            self.config,
-            self._emit_event,
-            enabled=isinstance(self.renderer, VLCRenderer),
-        )
+        mpv_info = self.mpv_manager.check()
+        mpv_path = mpv_info.path or "mpv"
+        logger.info(f"MPV status: {mpv_info.status.value}, path: {mpv_path}")
+        self.renderer = MPVRenderer(path=mpv_path)
 
         self.media_parser = MediaParser()
         self.media_server = MediaServer()
@@ -181,10 +154,6 @@ class CommandHandler:
             "pause_cast": self._pause_cast,
             "resume_cast": self._resume_cast,
             "seek_cast": self._seek_cast,
-            "xsz_get_queue": self._xsz_get_queue,
-            "xsz_refresh": self._xsz_refresh,
-            "xsz_select_episode": self._xsz_select_episode,
-            "xsz_set_auto_play": self._xsz_set_auto_play,
 
             # 媒体解析
             "parse_media": self._parse_media,
@@ -209,8 +178,6 @@ class CommandHandler:
             # MPV 管理
             "check_mpv": self._check_mpv,
             "set_mpv_path": self._set_mpv_path,
-            "check_vlc": self._check_vlc,
-            "set_vlc_path": self._set_vlc_path,
 
             # 日志透传（Rust 端写入 sidecar 日志，随导出日志一起可见）
             "log": self._log,
@@ -226,43 +193,10 @@ class CommandHandler:
         # 启动后台服务
         self._start_services()
 
-    def _create_renderer(self):
-        backend = str(
-            os.environ.get("HANCAST_PLAYER")
-            or self.config.get("player_backend", "mpv")
-        ).strip().lower()
-        if backend == "vlc":
-            configured = self.config.get("vlc_path")
-            path = configured if configured and os.path.isfile(configured) else find_vlc_path()
-            if path:
-                logger.info("Using VLC renderer: %s", path)
-                return VLCRenderer(path=path)
-            logger.warning("配置要求 VLC，但没有找到 vlc.exe，回退到 MPV")
-
-        mpv_info = self.mpv_manager.check()
-        mpv_path = mpv_info.path or "mpv"
-        logger.info("MPV status: %s, path: %s", mpv_info.status.value, mpv_path)
-        return MPVRenderer(path=mpv_path)
-
-    def _switch_renderer(self):
-        """按配置重建播放器。切换时会停止当前播放。"""
-        old = self.renderer
-        try:
-            old.shutdown()
-        except Exception:
-            logger.exception("关闭旧播放器失败")
-        self.renderer = self._create_renderer()
-        self.xsz.set_enabled(isinstance(self.renderer, VLCRenderer))
-        self.protocol.set_renderer(self.renderer)
-        self.renderer.set_protocol(self.protocol)
-        self.nva_service.renderer = self.renderer
-        self.renderer.start()
-
     def _start_services(self):
         """启动 SSDP 和媒体服务器"""
         # 注册 DLNA 状态变化回调 → 推送事件到前端
         self.protocol.set_on_state_change(self._on_protocol_state_change)
-        self.protocol.set_on_eof(self._on_protocol_eof)
 
         # 启动 DLNA 描述服务器
         self.dlna_server.start()
@@ -292,9 +226,9 @@ class CommandHandler:
         if self.protocol_mode == PROTOCOL_NVA:
             self.nva_service.start()
 
-        # 启动选定的渲染器
+        # 启动 MPV 渲染器
         self.renderer.start()
-        logger.info("%s renderer started", self.renderer.__class__.__name__)
+        logger.info("MPV renderer started")
 
     def execute(self, cmd: str, params: Dict[str, Any]) -> Any:
         """执行命令"""
@@ -351,8 +285,6 @@ class CommandHandler:
 
     def _emit_event(self, event_name: str, data: dict):
         """推送事件到前端"""
-        if event_name == "xsz_queue_changed":
-            logger.info("XSZ queue event: %s", data)
         print(json.dumps({
             "event": event_name,
             "data": data
@@ -360,8 +292,6 @@ class CommandHandler:
 
     def _on_protocol_state_change(self, name: str, value) -> None:
         """DLNA 状态变化回调 → 推送事件到前端"""
-        if name == "CurrentTrackTitle":
-            self.xsz.on_title(str(value or ""))
         # 只关心 TransportState 变化
         if name == "TransportState":
             # 映射 DLNA 状态到前端状态
@@ -393,22 +323,6 @@ class CommandHandler:
                 "event": "cast_state_changed",
                 "data": event_data
             }), flush=True)
-
-    def _on_protocol_eof(self) -> None:
-        """媒体自然结束时交给小柿子桥接请求下一集。"""
-        self.xsz.on_eof()
-
-    def _xsz_get_queue(self, params: dict) -> dict:
-        return self.xsz.state()
-
-    def _xsz_refresh(self, params: dict) -> dict:
-        return self.xsz.refresh()
-
-    def _xsz_select_episode(self, params: dict) -> dict:
-        return self.xsz.select(int(params.get("episode", 0)))
-
-    def _xsz_set_auto_play(self, params: dict) -> dict:
-        return self.xsz.set_auto_play(bool(params.get("enabled", True)))
 
     # ── 设备管理 ──
 
@@ -707,8 +621,6 @@ class CommandHandler:
                 # 没传 protocol 的调用（例如只改设备名）不能动已保存的值
                 self.config.settings.pop("protocol", None)
         self.config.save()
-        if "player_backend" in settings or "vlc_path" in settings:
-            self._switch_renderer()
 
     # ── 投屏协议热重载 ──
 
@@ -935,23 +847,3 @@ class CommandHandler:
             self.nva_service.renderer = self.renderer
 
         return info.to_dict()
-
-    def _check_vlc(self, params: dict) -> dict:
-        """检查 VLC 可用状态。"""
-        configured = self.config.get("vlc_path")
-        path = configured if configured and os.path.isfile(configured) else find_vlc_path()
-        return {
-            "status": "ready" if path else "not_found",
-            "path": path,
-            "backend": "vlc",
-        }
-
-    def _set_vlc_path(self, params: dict) -> dict:
-        """保存 VLC 路径并切换播放器。"""
-        path = os.path.abspath(str(params.get("path", "")))
-        if not os.path.isfile(path):
-            return {"status": "not_found", "path": path, "backend": "vlc"}
-        self.config.update({"player_backend": "vlc", "vlc_path": path})
-        self.config.save()
-        self._switch_renderer()
-        return {"status": "ready", "path": path, "backend": "vlc"}

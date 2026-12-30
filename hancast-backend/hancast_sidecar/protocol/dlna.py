@@ -31,7 +31,6 @@ SERVICE_STATE_OBSERVED = {
                     'TransportStatus',
                     'CurrentMediaDuration',
                     'CurrentTrackDuration',
-                    'CurrentTrackTitle',
                     'CurrentTrack',
                     'NumberOfTracks'],
     "RenderingControl": ['Volume', 'Mute'],
@@ -137,7 +136,6 @@ class DLNAProtocol:
 
         # 回调函数 (必须在 init_state 之前初始化)
         self._on_state_change: Optional[Callable[[str, any], None]] = None
-        self._on_eof: Optional[Callable[[], None]] = None
         # 附加状态监听器（如 NVA 广播）：与主回调并存，互不覆盖
         self._state_listeners: List[Callable[[str, any], None]] = []
 
@@ -191,10 +189,6 @@ class DLNAProtocol:
     def set_on_state_change(self, callback):
         """设置状态变化回调函数（主回调，兼容旧调用）"""
         self._on_state_change = callback
-
-    def set_on_eof(self, callback: Optional[Callable[[], None]]) -> None:
-        """设置自然结束回调，供自动连播桥接使用。"""
-        self._on_eof = callback
 
     def add_state_listener(self, listener):
         """追加状态监听器
@@ -869,7 +863,6 @@ class DLNAProtocol:
                 self.set_state_transport('STOPPED')
 
     def set_state_eof(self):
-        notify_eof = False
         with self.playback_lock:
             if self._at_eof or self._play_next_media():
                 return
@@ -885,12 +878,6 @@ class DLNAProtocol:
             self._at_eof = True
             self._release_cast()
             self.set_state_transport('STOPPED')
-            notify_eof = True
-        if notify_eof and self._on_eof:
-            try:
-                self._on_eof()
-            except Exception:
-                logger.exception('自然结束回调失败')
 
     def set_state_transport(self, data: str):
         self.set_state('TransportState', data)

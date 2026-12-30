@@ -209,17 +209,6 @@ fn show_main_window(app: &tauri::AppHandle) {
     }
 }
 
-/// 小柿子投屏到达时显示控制栏。VLC 是独立窗口，需要临时置顶 HanCast，
-/// 否则控制栏可能被视频窗口挡住。
-#[tauri::command]
-fn focus_controller_window(app: tauri::AppHandle) {
-    show_main_window(&app);
-    if let Some(window) = app.get_webview_window("main") {
-        let _ = window.set_always_on_top(true);
-        let _ = window.set_focus();
-    }
-}
-
 // ── Device management ──
 
 #[tauri::command]
@@ -420,38 +409,6 @@ async fn set_mute(
         )
         .await?;
     Ok(())
-}
-
-// ── Xiaoshizi episode controls ──
-
-#[tauri::command]
-async fn xsz_get_queue(sidecar: State<'_, SidecarManager>) -> Result<serde_json::Value, String> {
-    sidecar.send_command("xsz_get_queue", serde_json::json!({})).await
-}
-
-#[tauri::command]
-async fn xsz_refresh(sidecar: State<'_, SidecarManager>) -> Result<serde_json::Value, String> {
-    sidecar.send_command("xsz_refresh", serde_json::json!({})).await
-}
-
-#[tauri::command]
-async fn xsz_select_episode(
-    sidecar: State<'_, SidecarManager>,
-    episode: u32,
-) -> Result<serde_json::Value, String> {
-    sidecar
-        .send_command("xsz_select_episode", serde_json::json!({"episode": episode}))
-        .await
-}
-
-#[tauri::command]
-async fn xsz_set_auto_play(
-    sidecar: State<'_, SidecarManager>,
-    enabled: bool,
-) -> Result<serde_json::Value, String> {
-    sidecar
-        .send_command("xsz_set_auto_play", serde_json::json!({"enabled": enabled}))
-        .await
 }
 
 // ── Settings ──
@@ -1340,7 +1297,6 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             minimize_window,
             close_window,
-            focus_controller_window,
             get_devices,
             refresh_devices,
             set_default_device,
@@ -1359,10 +1315,6 @@ pub fn run() {
             get_cast_url,
             set_volume,
             set_mute,
-            xsz_get_queue,
-            xsz_refresh,
-            xsz_select_episode,
-            xsz_set_auto_play,
             get_settings,
             save_settings,
             check_update,

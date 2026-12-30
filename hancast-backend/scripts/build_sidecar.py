@@ -115,20 +115,12 @@ def build(force=False):
         f"--include-data-dir={xml_dir}=hancast_sidecar/xml",
         "--include-package=hancast_sidecar",
         "--include-package=lxml",
+        "--include-package=netifaces",
         "--nofollow-import-to=tkinter,unittest,test,distutils,setuptools,pip,_pytest,pytest",
         "--enable-plugin=anti-bloat",
         "--no-progress",
         "--assume-yes-for-downloads",
     ]
-
-    # netifaces 是可选的网络接口优化依赖。部分 Windows Python 环境没有
-    # MSVC，无法安装它，但运行时已经有单 IP 回退逻辑，不能因此阻塞构建。
-    try:
-        import netifaces  # noqa: F401
-    except ImportError:
-        print("netifaces 未安装，构建将使用单 IP 回退")
-    else:
-        args.append("--include-package=netifaces")
 
     # 添加图标参数（仅支持 ICO 格式）
     if icon_path and sys.platform == "win32":

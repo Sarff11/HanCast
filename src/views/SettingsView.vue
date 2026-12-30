@@ -10,7 +10,7 @@ import GuardDeviceList from '@/components/GuardDeviceList.vue'
 import CustomSelect from '@/components/CustomSelect.vue'
 import Modal from '@/components/Modal.vue'
 import { exportLogs } from '@/api/commands'
-import type { PlayerBackend, Protocol } from '@/types/settings'
+import type { Protocol } from '@/types/settings'
 
 const router = useRouter()
 const { t, locale } = useI18n()
@@ -25,16 +25,11 @@ const showGuardDevices = ref(false)
 // 投屏协议：选中后先弹确认，确认才写入配置并触发热重载
 const protocol = ref<Protocol>('dlna')
 const pendingProtocol = ref<Protocol | null>(null)
-const playerBackend = ref<PlayerBackend>('mpv')
-const pendingPlayerBackend = ref<PlayerBackend | null>(null)
-const xszPhoneIp = ref('')
 
 onMounted(async () => {
   await settingsStore.fetchSettings()
   friendlyName.value = settingsStore.settings.friendly_name
   protocol.value = settingsStore.settings.protocol ?? 'dlna'
-  playerBackend.value = settingsStore.settings.player_backend ?? 'mpv'
-  xszPhoneIp.value = settingsStore.settings.xsz_phone_ip ?? ''
 })
 
 function protocolLabel(value: Protocol): string {
@@ -63,31 +58,6 @@ function cancelProtocol() {
   pendingProtocol.value = null
 }
 
-function playerBackendLabel(value: PlayerBackend): string {
-  return value === 'vlc' ? t('settings.playerVlc') : t('settings.playerMpv')
-}
-
-function onPlayerBackendSelect(value: string | number) {
-  const next = value as PlayerBackend
-  if (next === playerBackend.value) return
-  pendingPlayerBackend.value = next
-}
-
-async function confirmPlayerBackend() {
-  const next = pendingPlayerBackend.value
-  pendingPlayerBackend.value = null
-  if (!next) return
-  const prev = playerBackend.value
-  playerBackend.value = next
-  if (!(await settingsStore.saveSettings({ player_backend: next }))) {
-    playerBackend.value = prev
-  }
-}
-
-function cancelPlayerBackend() {
-  pendingPlayerBackend.value = null
-}
-
 function goBack() {
   router.push('/')
 }
@@ -102,10 +72,6 @@ function onThemeChange(mode: ThemeMode) {
 
 async function saveFriendlyName() {
   await settingsStore.saveSettings({ friendly_name: friendlyName.value })
-}
-
-async function saveXszPhoneIp() {
-  await settingsStore.saveSettings({ xsz_phone_ip: xszPhoneIp.value.trim() || null })
 }
 
 function onGuardEnabledChange(e: Event) {
@@ -227,39 +193,6 @@ async function onCheckUpdate() {
               { label: t('settings.protocolDlna'), value: 'dlna' },
               { label: t('settings.protocolNva'), value: 'nva' },
             ]"
-          />
-        </div>
-
-        <div class="settings__item settings__item--stacked">
-          <div>
-            <span class="settings__label">{{ t('settings.player') }}</span>
-            <span v-if="playerBackend === 'vlc' && settingsStore.settings.vlc_path" class="settings__hint">
-              {{ settingsStore.settings.vlc_path }}
-            </span>
-          </div>
-          <CustomSelect
-            :model-value="playerBackend"
-            @update:model-value="onPlayerBackendSelect"
-            :options="[
-              { label: t('settings.playerMpv'), value: 'mpv' },
-              { label: t('settings.playerVlc'), value: 'vlc' },
-            ]"
-          />
-        </div>
-
-        <div v-if="playerBackend === 'vlc'" class="settings__item settings__item--stacked">
-          <div>
-            <span class="settings__label">{{ t('settings.xszPhoneIp') }}</span>
-            <span class="settings__hint">{{ t('settings.xszPhoneIpHint') }}</span>
-          </div>
-          <input
-            class="settings__input settings__input--small"
-            type="text"
-            inputmode="decimal"
-            autocomplete="off"
-            :placeholder="t('settings.xszPhoneIpPlaceholder')"
-            v-model="xszPhoneIp"
-            @blur="saveXszPhoneIp"
           />
         </div>
 
@@ -403,22 +336,6 @@ async function onCheckUpdate() {
       <button class="btn-confirm" @click="confirmProtocol">{{ t('common.confirm') }}</button>
     </template>
   </Modal>
-
-  <!-- 播放器切换确认 -->
-  <Modal
-    size="small"
-    :visible="pendingPlayerBackend !== null"
-    :title="t('settings.playerConfirmTitle')"
-    @close="cancelPlayerBackend"
-  >
-    <p class="settings__protocol-confirm">
-      {{ t('settings.playerConfirm', { name: pendingPlayerBackend ? playerBackendLabel(pendingPlayerBackend) : '' }) }}
-    </p>
-    <template #actions>
-      <button class="btn-cancel" @click="cancelPlayerBackend">{{ t('common.cancel') }}</button>
-      <button class="btn-confirm" @click="confirmPlayerBackend">{{ t('common.confirm') }}</button>
-    </template>
-  </Modal>
 </template>
 
 <style scoped>
@@ -493,22 +410,6 @@ async function onCheckUpdate() {
   padding: var(--sp-sm) var(--sp-md);
   background: var(--bg-card);
   border-radius: var(--r-md);
-}
-
-.settings__item--stacked {
-  align-items: flex-start;
-  gap: var(--sp-md);
-}
-
-.settings__hint {
-  display: block;
-  max-width: 220px;
-  margin-top: 3px;
-  overflow: hidden;
-  color: var(--text-tertiary);
-  font-size: 11px;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 .settings__label {
