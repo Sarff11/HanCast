@@ -106,6 +106,11 @@ class Config:
             'usn': self.usn,
             'friendly_name': self.settings.get('friendly_name', self.friendly_name),
             'protocol': self.get_protocol(),
+            'player_backend': (
+                'vlc' if str(self.settings.get('player_backend') or '').lower() == 'vlc'
+                else 'mpv'
+            ),
+            'vlc_path': self.settings.get('vlc_path'),
             'version': self.version,
             'media_port': self.media_port,
             'default_device': self.default_device,

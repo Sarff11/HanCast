@@ -7,6 +7,7 @@ HanCast 2.0 的 Python 后端，作为 Tauri 应用的 Sidecar 运行。
 - **SSDP 设备发现**: 自动发现局域网内的 DLNA 设备
 - **DLNA 协议**: 支持 DLNA 渲染器（接收投屏）和控制端（发送投屏）
 - **MPV 渲染器**: 作为 DLNA 渲染器播放接收的媒体
+- **VLC 渲染器**: 可选的 VLC HTTP 控制后端，适合已经安装 VLC 的 Windows 环境
 - **媒体服务**: 提供本地文件的 HTTP 访问
 - **投屏控制**: 播放/暂停/停止/音量/进度控制
 - **B站解析**: 支持 bilibili.com 视频链接解析
@@ -52,6 +53,22 @@ python -m pytest
 ```bash
 python scripts/build_sidecar.py
 ```
+
+### 选择播放器
+
+默认使用 MPV。设置 `HANCAST_PLAYER=vlc`，或在配置文件
+`%APPDATA%\\HanCast\\hancast_setting.json` 中加入以下字段后重启 HanCast：
+
+```json
+{
+  "player_backend": "vlc",
+  "vlc_path": "C:\\Program Files\\VideoLAN\\VLC\\vlc.exe"
+}
+```
+
+VLC 控制接口只绑定本机回环地址，并使用随机密码。HTTP 请求头、动态字幕文件和
+MPV Lua 面板属于 MPV 专有能力，VLC 后端暂不提供。桌面端选集控制仍通过 HanCast
+控制器工作，手机端 MPV Lua 选集面板不会在 VLC 窗口内加载。
 
 ## 通信协议
 
