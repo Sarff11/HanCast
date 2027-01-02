@@ -50,6 +50,12 @@ cd 打包资源
 .\windows-build.ps1 -NoMsix                  # 只出绿色包 + exe 安装包
 ```
 
+### GitHub Actions 云端 Windows 构建
+
+工作流文件位于 `.github/workflows/windows-release.yml`。推送 `v*` 标签会自动在 Windows 2022 runner 上构建并发布 Release。也可以在仓库的 Actions 页面手动运行，填写版本号和 Release 标签，并选择是否发布附件。
+
+云端流程会安装 Node.js、Python、uv、Rust MSVC 和 Inno Setup，下载固定版本的 MPV 到临时构建目录，最后上传绿色包、exe 安装包和 `SHA256SUMS.txt`。MPV 二进制不会提交到源码仓库。
+
 单独重打 MSIX（只改清单或图标时）：
 
 ```powershell

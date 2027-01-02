@@ -1,0 +1,209 @@
+name: Windows 桌面版构建与发布
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "源码版本号，格式为 x.y.z"
+        required: true
+        default: "2.1.8"
+        type: string
+      release_tag:
+        description: "Release 标签，留空时使用 v<version>"
+        required: false
+        default: ""
+        type: string
+      publish:
+        description: "构建完成后上传到 GitHub Release"
+        required: true
+        default: true
+        type: boolean
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+concurrency:
+  group: hancast-windows-release-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  # 固定到一个可复现的 mpv Windows x64 构建，不把二进制提交进源码仓库。
+  MPV_URL: https://github.com/mpv-player/mpv/releases/download/git-release/mpv-v0.42.0-dev-gd24e7fb00-53137388812-x86_64-w64-mingw32-full.zip
+
+jobs:
+  build:
+    name: 构建 Windows x64 安装包
+    runs-on: windows-2022
+
+    steps:
+      - name: 拉取源码
+        uses: actions/checkout@v4
+
+      - name: 设置 Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: 设置 uv
+        uses: astral-sh/setup-uv@v6
+        with:
+          version: "0.14.0"
+          enable-cache: true
+          cache-dependency-glob: hancast-backend/uv.lock
+
+      - name: 设置 Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+          cache: npm
+
+      - name: 设置 Rust MSVC 工具链
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-pc-windows-msvc
+
+      - name: 安装 Inno Setup
+        shell: pwsh
+        run: |
+          choco install innosetup --yes --no-progress
+          $iscc = Get-ChildItem `
+            -LiteralPath 'C:\Program Files (x86)\Inno Setup 6\ISCC.exe' `
+            -ErrorAction Stop
+          $iscc.DirectoryName | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+
+      - name: 确定版本和发布标签
+        id: meta
+        shell: pwsh
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          REF_TYPE: ${{ github.ref_type }}
+          REF_NAME: ${{ github.ref_name }}
+          INPUT_VERSION: ${{ inputs.version }}
+          INPUT_RELEASE_TAG: ${{ inputs.release_tag }}
+          INPUT_PUBLISH: ${{ inputs.publish }}
+        run: |
+          if ($env:REF_TYPE -eq 'tag') {
+            $tag = $env:REF_NAME
+            $version = ($tag -replace '^[vV]', '') -replace '[-+].*$', ''
+          }
+          else {
+            $package = Get-Content -LiteralPath 'package.json' -Raw -Encoding utf8 | ConvertFrom-Json
+            $version = if ($env:INPUT_VERSION) { $env:INPUT_VERSION.Trim() } else { "$($package.version)" }
+            $tag = if ($env:INPUT_RELEASE_TAG) { $env:INPUT_RELEASE_TAG.Trim() } else { "v$version" }
+          }
+
+          if ($version -notmatch '^\d+\.\d+\.\d+$') {
+            throw "版本号必须是 x.y.z，收到 $version"
+          }
+          if ([string]::IsNullOrWhiteSpace($tag)) {
+            throw 'Release 标签不能为空'
+          }
+
+          $publish = ($env:EVENT_NAME -eq 'push') -or ($env:INPUT_PUBLISH -eq 'true')
+          "version=$version" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
+          "tag=$tag" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
+          "publish=$($publish.ToString().ToLowerInvariant())" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
+
+      - name: 安装前端依赖
+        shell: pwsh
+        run: npm ci
+
+      - name: 下载随包 MPV
+        shell: pwsh
+        run: |
+          $archive = Join-Path $env:RUNNER_TEMP 'mpv-windows.zip'
+          Invoke-WebRequest -Uri $env:MPV_URL -OutFile $archive -UseBasicParsing
+
+          $mpvDir = Join-Path $env:GITHUB_WORKSPACE 'mpv'
+          if (Test-Path -LiteralPath $mpvDir) {
+            Remove-Item -LiteralPath $mpvDir -Recurse -Force
+          }
+          New-Item -ItemType Directory -Force -Path $mpvDir | Out-Null
+          Expand-Archive -LiteralPath $archive -DestinationPath $mpvDir -Force
+
+          $configDir = Join-Path $mpvDir 'portable_config'
+          New-Item -ItemType Directory -Force -Path $configDir | Out-Null
+          @(
+            'osc=yes'
+            'hwdec=auto-safe'
+            'keep-open=no'
+            'save-position-on-quit=yes'
+            'volume=100'
+            'audio-client-name=HanCast'
+            'osd-level=1'
+          ) | Set-Content -LiteralPath (Join-Path $configDir 'mpv.conf') -Encoding utf8
+
+          foreach ($required in @('mpv.exe', 'mpv.com', 'portable_config/mpv.conf')) {
+            if (-not (Test-Path -LiteralPath (Join-Path $mpvDir $required))) {
+              throw "MPV 输入缺少 $required"
+            }
+          }
+
+      - name: 构建绿色版和安装包
+        shell: pwsh
+        env:
+          UV_INDEX_URL: https://pypi.org/simple
+          UV_EXTRA_INDEX_URL: https://pypi.org/simple
+          UV_LINK_MODE: copy
+          CARGO_NET_RETRY: "5"
+        run: |
+          & "$env:GITHUB_WORKSPACE\打包资源\windows-build.ps1" `
+            -Version "${{ steps.meta.outputs.version }}" `
+            -Clean `
+            -NoMsix
+
+      - name: 生成校验文件并检查产物
+        shell: pwsh
+        run: |
+          $packageDir = Join-Path $env:GITHUB_WORKSPACE '打包资源/dist/packages'
+          $version = '${{ steps.meta.outputs.version }}'
+          $files = @(
+            (Join-Path $packageDir "HanCast-$version-win-x64-portable.zip")
+            (Join-Path $packageDir "HanCast-$version-win-x64-setup.exe")
+          )
+          foreach ($file in $files) {
+            if (-not (Test-Path -LiteralPath $file)) {
+              throw "未生成产物 $file"
+            }
+          }
+          $lines = $files | ForEach-Object {
+            $hash = (Get-FileHash -LiteralPath $_ -Algorithm SHA256).Hash
+            "$hash  $([IO.Path]::GetFileName($_))"
+          }
+          $lines | Set-Content -LiteralPath (Join-Path $packageDir 'SHA256SUMS.txt') -Encoding ascii
+          Get-ChildItem -LiteralPath $packageDir -File | Select-Object Name,Length
+          Get-Content -LiteralPath (Join-Path $packageDir 'SHA256SUMS.txt')
+
+      - name: 保存 Actions 构建产物
+        uses: actions/upload-artifact@v4
+        with:
+          name: HanCast-${{ steps.meta.outputs.version }}-win-x64
+          retention-days: 14
+          path: |
+            打包资源/dist/packages/HanCast-*-win-x64-portable.zip
+            打包资源/dist/packages/HanCast-*-win-x64-setup.exe
+            打包资源/dist/packages/SHA256SUMS.txt
+
+      - name: 发布 GitHub Release
+        if: steps.meta.outputs.publish == 'true'
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.meta.outputs.tag }}
+          name: HanCast ${{ steps.meta.outputs.version }} Windows MPV 版
+          body: |
+            ## HanCast ${{ steps.meta.outputs.version }} Windows MPV 版
+
+            由 GitHub Actions 在 Windows 2022 runner 上构建，包含 MPV、Python Sidecar 和 Tauri 桌面程序。
+
+            下载 `setup.exe` 进行安装，或解压 `portable.zip` 使用绿色版。`SHA256SUMS.txt` 提供文件校验值。
+
+            本 Release 不上传 MSIX，Windows 桌面安装场景使用 exe 安装包和绿色版。
+          draft: false
+          prerelease: false
+          files: |
+            打包资源/dist/packages/HanCast-*-win-x64-portable.zip
+            打包资源/dist/packages/HanCast-*-win-x64-setup.exe
+            打包资源/dist/packages/SHA256SUMS.txt
