@@ -39,6 +39,9 @@
 .PARAMETER NoMsix
     不生成 MSIX 安装包（默认生成全部三端：绿色版 + exe 安装版 + MSIX）。
 
+.PARAMETER AllowLocalBuild
+    显式允许在非 CI 环境下本机运行 Windows 编译打包脚本（AI 代理未经用户明确批准禁止传入）。
+
 .EXAMPLE
     .\windows-build.ps1
     .\windows-build.ps1 -Clean
@@ -54,7 +57,8 @@ param(
     [switch]$SkipTauri,
     [switch]$NoPortable,
     [switch]$NoInstaller,
-    [switch]$NoMsix
+    [switch]$NoMsix,
+    [switch]$AllowLocalBuild
 )
 
 $ErrorActionPreference = 'Stop'
@@ -222,6 +226,14 @@ Write-Host ""
 
 if (-not (Test-Path -LiteralPath $pkgJson) -or -not (Test-Path -LiteralPath (Join-Path $tauriDir 'Cargo.toml'))) {
     Write-Err "找不到 package.json 或 src-tauri\Cargo.toml，请在仓库内的「打包资源」目录下运行此脚本"
+    exit 1
+}
+
+$isCiEnv = ($env:GITHUB_ACTIONS -eq 'true') -or ($env:CI -eq 'true')
+if (-not $isCiEnv -and -not $AllowLocalBuild) {
+    Write-Err '已禁用本机 Windows 编译，避免在本机安装 Rust / Nuitka / VS Build Tools 等重型构建环境。'
+    Write-Note '请使用 GitHub Actions 云端构建与发布：.github/workflows/windows-release.yml（Actions 页面手动触发或推送 v* 标签）。'
+    Write-Note '如确需本机紧急构建，请显式传入 -AllowLocalBuild 参数（AI 代理未经用户明确批准禁止传入）。'
     exit 1
 }
 

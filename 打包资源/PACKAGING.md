@@ -41,20 +41,21 @@ Windows 三端产物（绿色版、exe 安装版、MSIX 版）与 Linux 便携�
 
 ## 三、构建入口
 
+### GitHub Actions 云端 Windows 构建（唯一推荐方式）
+
+> **禁止本机 Windows 编译**：所有 Windows 正式构建与发布统一通过 `.github/workflows/windows-release.yml` 在云端完成，避免在本机安装 Rust / VS Build Tools / Nuitka / Inno Setup 等重型构建环境。`打包资源/windows-build.ps1` 默认仅允许在 CI（`GITHUB_ACTIONS=true` 或 `CI=true`）运行；本机直接运行会被拦截，仅在用户明确批准并显式传入 `-AllowLocalBuild` 时放行。
+
+工作流文件位于 `.github/workflows/windows-release.yml`。推送 `v*` 标签会自动在 Windows 2022 runner 上构建并发布 Release。也可以在仓库的 Actions 页面手动运行，填写版本号和 Release 标签，并选择是否发布附件（仅验证构建时设 `publish=false`）。
+
+云端流程会安装 Node.js、Python、uv、Rust MSVC（并复用预装的 Inno Setup，缺失时自动安装），下载固定稳定版 `v0.42.0` 的 MPV 到临时构建目录，最后上传绿色包、exe 安装包和 `SHA256SUMS.txt`。MPV 二进制不会提交到源码仓库。
+
+### `windows-build.ps1`（默认仅 CI 运行）
+
 ```powershell
 cd 打包资源
-.\windows-build.ps1                          # 交互式模式，默认产出三端全部产物
-.\windows-build.ps1 -Clean                   # 清空 dist 后全量构建三端
-.\windows-build.ps1 -Version 2.1.7 -Clean    # 同步写回全部 6 处源码版本后再构建
-.\windows-build.ps1 -SkipSidecar -SkipTauri  # 复用已编译产物，重新组绿色包 + 安装包 + MSIX
-.\windows-build.ps1 -NoMsix                  # 只出绿色包 + exe 安装包
+.\windows-build.ps1 -Version 2.1.8 -Clean -NoMsix   # GitHub Actions 云端调用（需要 GITHUB_ACTIONS=true 或 CI=true）
+# 本机直接运行默认会被拦截；仅紧急排障且获用户明确批准时才允许附加 -AllowLocalBuild
 ```
-
-### GitHub Actions 云端 Windows 构建
-
-工作流文件位于 `.github/workflows/windows-release.yml`。推送 `v*` 标签会自动在 Windows 2022 runner 上构建并发布 Release。也可以在仓库的 Actions 页面手动运行，填写版本号和 Release 标签，并选择是否发布附件。
-
-云端流程会安装 Node.js、Python、uv、Rust MSVC 和 Inno Setup，下载固定版本的 MPV 到临时构建目录，最后上传绿色包、exe 安装包和 `SHA256SUMS.txt`。MPV 二进制不会提交到源码仓库。
 
 单独重打 MSIX（只改清单或图标时）：
 

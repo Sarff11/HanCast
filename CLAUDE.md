@@ -271,12 +271,15 @@ cd hancast-backend && uv run python -m hancast_sidecar.main
 ```
 
 ### 生产构建
-```bash
-# 构建 Tauri 应用（prebuild 自动同步版本号）
-cargo tauri build
 
-# 构建 Python Sidecar（PyInstaller）
-cd hancast-backend && python scripts/build_sidecar.py
+> **重要**：Windows 桌面版**禁止本机生产编译与打包**，也不要在本机安装 Rust / VS Build Tools / Nuitka / Inno Setup 等重型构建环境。所有 Windows 正式构建与发布统一走 GitHub Actions 云端工作流 `.github/workflows/windows-release.yml`（推送 `v*` 标签或在 Actions 页面 / `gh workflow run` 手动触发；仅验证构建时传 `publish=false`）。`打包资源/windows-build.ps1` 默认仅在 CI 环境（`GITHUB_ACTIONS=true` 或 `CI=true`）运行。
+
+```bash
+# 云端手动触发试跑（不发 Release）
+gh workflow run windows-release.yml --repo Sarff11/HanCast --ref <branch> -f version=<x.y.z> -f release_tag= -f publish=false
+
+# 云端正式发布（或在 Actions 页面手动运行并设 publish=true）
+git tag v<x.y.z> && git push origin v<x.y.z>
 ```
 
 ### 构建产物路径
