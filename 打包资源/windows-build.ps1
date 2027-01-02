@@ -485,8 +485,21 @@ else {
             & npm install
             if ($LASTEXITCODE -ne 0) { throw "npm install 失败" }
         }
-        & cargo tauri build --no-bundle
-        if ($LASTEXITCODE -ne 0) { throw "cargo tauri build --no-bundle 失败（退出码 $LASTEXITCODE）" }
+        # cargo-tauri 不是 Rust 官方工具链的一部分。开发机和 GitHub Actions
+        # 通常已经通过 npm 安装了仓库锁定版本的 @tauri-apps/cli，因此优先
+        # 使用 cargo 子命令，找不到时回退到 npm CLI，避免额外编译一套 CLI。
+        $cargoTauri = Get-Command 'cargo-tauri' -ErrorAction SilentlyContinue
+        if ($cargoTauri) {
+            & cargo tauri build --no-bundle
+        }
+        elseif (Test-Path -LiteralPath (Join-Path $root 'node_modules/.bin/tauri.cmd')) {
+            Write-Note '未找到 cargo-tauri，使用 npm exec tauri build --no-bundle'
+            & npm exec -- tauri build --no-bundle
+        }
+        else {
+            throw '找不到 cargo-tauri，也找不到 node_modules/.bin/tauri.cmd'
+        }
+        if ($LASTEXITCODE -ne 0) { throw "Tauri 编译失败（退出码 $LASTEXITCODE）" }
     }
     finally { Pop-Location }
 
