@@ -31,7 +31,7 @@ concurrency:
 
 env:
   # 固定到一个可复现的 mpv Windows x64 构建，不把二进制提交进源码仓库。
-  MPV_URL: https://github.com/mpv-player/mpv/releases/download/git-release/mpv-v0.42.0-dev-gd24e7fb00-53137388812-x86_64-w64-mingw32-full.zip
+  MPV_URL: https://github.com/mpv-player/mpv/releases/download/v0.42.0/mpv-v0.42.0-x86_64-w64-mingw32-full.zip
 
 jobs:
   build:
@@ -65,13 +65,14 @@ jobs:
         with:
           targets: x86_64-pc-windows-msvc
 
-      - name: 安装 Inno Setup
+      - name: 准备 Inno Setup
         shell: pwsh
         run: |
-          choco install innosetup --yes --no-progress
-          $iscc = Get-ChildItem `
-            -LiteralPath 'C:\Program Files (x86)\Inno Setup 6\ISCC.exe' `
-            -ErrorAction Stop
+          $isccPath = 'C:\Program Files (x86)\Inno Setup 6\ISCC.exe'
+          if (-not (Test-Path -LiteralPath $isccPath)) {
+            choco install innosetup --yes --no-progress
+          }
+          $iscc = Get-ChildItem -LiteralPath $isccPath -ErrorAction Stop
           $iscc.DirectoryName | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
 
       - name: 确定版本和发布标签
@@ -192,6 +193,7 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ steps.meta.outputs.tag }}
+          target_commitish: ${{ github.sha }}
           name: HanCast ${{ steps.meta.outputs.version }} Windows MPV 版
           body: |
             ## HanCast ${{ steps.meta.outputs.version }} Windows MPV 版
